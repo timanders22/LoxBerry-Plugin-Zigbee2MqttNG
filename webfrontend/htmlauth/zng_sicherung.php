@@ -17,7 +17,7 @@
  * The file: head _hinweis, _plugin = zigbee2mqttng (unchanged since 4.1.1),
  * _fassung, _stand; then the three blocks with every key, including the broker
  * password and the token of the zigbee2mqtt UI (without them a backup is
- * worthless after moving to a second LoxBerry, CLAUDE.md 9); without the
+ * worthless after moving to a second LoxBerry, Hausregeln 9); without the
  * speech tokens and without the origin mark ansage_token_herkunft
  * ('nie_aus_datei', module 1.2.7: it never comes from a file and keeps its
  * current value). The Zigbee network itself (network key, devices) is in the
