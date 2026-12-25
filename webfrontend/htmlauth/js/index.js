@@ -177,5 +177,5 @@ $(document).ready(function () {
     loadSerialPorts();
     loadRadioInfo();
     getPid();
-    setInterval(getPid, 5000);
+    setInterval(() => { if (!document.hidden) { getPid(); } }, 5000);
 });

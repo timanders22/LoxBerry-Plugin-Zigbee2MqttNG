@@ -189,6 +189,7 @@ function zng_sicherung_beschreibung()
         if ($blk === "meldungen") {
             // the speech block: its fields are checked by the speech module (offen)
             $sub["tts"] = array("art" => "offen", "fehlt" => "pflicht");
+            $sub["schaubild"] = schaubild_sicherung_knoten(array("t" => "zng_t"));
             foreach (ZNG_WEGE as $weg) {
                 $sub[$weg] = sicherung_block(array(), array_fill_keys(ZNG_ANLAESSE, $behalten)) + array("fehlt" => "pflicht");
             }
@@ -269,6 +270,9 @@ function zng_sicherung_pruefen($k, $w, $neu = null, $roh = null)
     list($fehler) = zng_meldungen_pruefen($w, $w);
     foreach ($fehler as $x) {
         $t[] = "meldungen." . $x[1] . ": " . zng_t($x[0]);
+    }
+    foreach (array_key_exists("schaubild", $w) ? schaubild_block_pruefen($w["schaubild"]) : array() as $x) {
+        $t[] = "meldungen.schaubild: " . schaubild_t($x, array("t" => "zng_t"));
     }
     if (array_key_exists("tafelEin", $w) && zng_haken($w["tafelEin"]) === null) {
         $t[] = "meldungen.tafelEin: " . zng_t("Meldungen.ValHaken");

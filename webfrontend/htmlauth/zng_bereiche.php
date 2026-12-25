@@ -392,8 +392,12 @@ function zng_bereich_test($twig)
 /** Reiter Logdateien (bis 4.1.1 log.php) */
 function zng_bereich_log($twig)
 {
-    global $lbpplugindir;
-    $loglist_html = file_get_contents("http://localhost:" . lbwebserverport() . "/admin/system/logmanager.cgi?package=" .  urlencode($lbpplugindir) . "&header=none");
+    global $lbpplugindir, $L;
+    $ctx = stream_context_create(array("http" => array("timeout" => 5)));
+    $loglist_html = @file_get_contents("http://localhost:" . lbwebserverport() . "/admin/system/logmanager.cgi?package=" .  urlencode($lbpplugindir) . "&header=none", false, $ctx);
+    if ($loglist_html === false) {
+        $loglist_html = '<div class="sm-warnung">' . htmlspecialchars($L["Log.ListeFehlt"], ENT_QUOTES, "UTF-8") . '</div>';
+    }
     echo $twig->render('log.html', array("loglist" => $loglist_html, "logfile" => LBPLOGDIR . "/zigbee2mqtt.log"));
 }
 
@@ -616,6 +620,8 @@ function statusRows()
     $rows[] = uninstallRow();
     // 4.2.0: Reiterleiste, Bereiche und Positivliste in index.php
     $rows[] = zng_reiterprobe(__DIR__ . "/index.php");
+    list($ok, $satz) = schaubild_pruefzeile(require __DIR__ . "/schaubild_linie.php");
+    $rows[] = statusRow("SCHAUBILD.PRUEFUNG", $ok ? "ok" : "fail", $satz);
     return $rows;
 }
 
@@ -653,7 +659,7 @@ function namenRow($mqttcfg, $serviceCfg)
  * 4.2.4 (Gruppe 5, Entwurf zb E6): the uninstall script of this plugin. Uninstalling the original plugin
  * "zigbee2mqtt" makes LoxBerry delete data/system/uninstall/zigbee2mqtt* - this script too (plugininstall.pl
  * :1570/:1603, prefix). The guard in uninstall/uninstall (since 4.1.1) stops it from RUNNING, not from being
- * deleted. Whether the user loxberry may read the folder is not measured - unreadable is "not checkable".
+ * deleted. An unreadable folder is "not checkable".
  */
 function uninstallRow()
 {

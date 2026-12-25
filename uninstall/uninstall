@@ -70,6 +70,7 @@ fi
 # fifth argument (plugininstall.pl :1608); the folders below it only when it
 # is an absolute path - never a path built from an empty variable
 LBHOMEDIR="${LBHOMEDIR:-$5}"
+[ -f "$LBHOMEDIR/config/system/general.json" ] || LBHOMEDIR=""
 case "$LBHOMEDIR" in
     /?*)
         LBPCGI="${LBPCGI:-$LBHOMEDIR/webfrontend/htmlauth/plugins}"

@@ -5,6 +5,7 @@
  * Expects defines.php to be loaded.
  */
 require_once __DIR__ . '/haus_bereiche.php';     // gemeinsame Bereiche unter haus/ (seit 4.2.21, Regeln/07)
+require_once __DIR__ . '/schaubild.php';
 
 /**
  * 4.1.1 (B7): heartbeat of the extension below <topic>/ - must match
@@ -1332,6 +1333,7 @@ function zng_meldungen_vorgaben()
         "tafelNamen" => "",     // empty = all open displays
         "tts" => array(),
         "ansage_token_herkunft" => array(),
+        "schaubild" => schaubild_vorgaben(),
     );
 }
 
@@ -1392,7 +1394,7 @@ function zng_meldungen_laden()
             if (!array_key_exists($k, $d)) {
                 continue;
             }
-            if (is_array($v) && $k !== "tts" && $k !== "ansage_token_herkunft") {
+            if (is_array($v) && !in_array($k, array("tts", "ansage_token_herkunft", "schaubild"), true)) {
                 foreach ($v as $a => $w) {
                     if (isset($d[$k][$a]) && is_bool($d[$k][$a])) {
                         $m[$k][$a] = $d[$k][$a];

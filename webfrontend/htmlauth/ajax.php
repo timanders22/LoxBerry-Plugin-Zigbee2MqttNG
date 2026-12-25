@@ -1,5 +1,9 @@
 <?php
 
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('MqttConfig' => 1, 'ServiceConfig' => 1, 'm_lb' => 1, 'm_signal' => 1, 'm_sprache' => 1,
+    'tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1, 'tts_ziel_sprache' => 1,
+    'tts_ziel_wo' => 1));
 require_once "loxberry_system.php";
 require_once "loxberry_log.php";
 require_once "model/ServiceConfig.php";

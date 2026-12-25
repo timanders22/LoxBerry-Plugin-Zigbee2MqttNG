@@ -23,6 +23,10 @@
  *     Logmanager - beides liefe sonst bei jedem Aufruf jedes Reiters.
  * Die Reiter sind deshalb echte Verweise ohne Umschaltskript.
  */
+require_once __DIR__ . '/eingaben.php';
+eingaben_pruefen(array('MqttConfig' => 1, 'ServiceConfig' => 1, 'm_lb' => 1, 'm_signal' => 1, 'm_sprache' => 1,
+    'tts_ziel_art' => 1, 'tts_ziel_ein' => 1, 'tts_ziel_laut' => 1, 'tts_ziel_loeschen' => 1, 'tts_ziel_sprache' => 1,
+    'tts_ziel_wo' => 1));
 require_once 'include/plugin.php';
 require_once 'model/ServiceConfig.php';
 require_once 'model/MqttConfig.php';
@@ -35,11 +39,14 @@ require_once __DIR__ . '/zng_bereiche.php';
 // A POST ends here; nothing below runs for it.
 require_once __DIR__ . '/zng_formulare.php';
 zng_formulare_post();
+$zng_sb = require __DIR__ . '/schaubild_linie.php';
+$zng_sb_felder = '<input data-role="none" type="hidden" name="formular" value="schaubild"><input data-role="none" type="hidden" name="formtoken" value="' . zng_e(zng_formtoken()) . '">';
+schaubild_abruf($zng_sb, $zng_sb_felder);
 
 // Positivliste der Reiter, ausgeschrieben: hausstandard_pruefen.py sucht sie
 // woertlich. Leiste und Bereiche unten stehen ebenso ausgeschrieben; die
 // Zeile "Reiter" im Reiter Test haelt alle drei gegeneinander.
-$zng_reiter = array('tab-settings', 'tab-devices', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
+$zng_reiter = array('tab-settings', 'tab-schaubild', 'tab-devices', 'tab-mqtt', 'tab-loxone', 'tab-test', 'tab-log');
 
 $zng_tab = 'tab-settings';
 if (isset($_GET['form']) && is_string($_GET['form'])
@@ -89,6 +96,14 @@ Plugin::createHeader(isset($zng_skripte[$zng_tab]) ? $zng_skripte[$zng_tab] : ar
 .sm-pre { background: #f4f4f4; border: 1px solid #ccc; padding: 10px; font-size: 0.85em;
     overflow: auto; margin: 8px 0; }
 .sm-knopfreihe { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; align-items: stretch; }
+.sm-knopfreihe form { margin: 0; display: flex; flex-wrap: wrap; gap: 10px; max-width: 100%; }
+.sm-knopfreihe form > label, .sm-knopfreihe form > input { align-self: center; }
+@media (max-width: 640px) {
+    .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn { min-width: 0; max-width: 100%; box-sizing: border-box; white-space: normal; flex-shrink: 1; }
+    .sm-wrap select[data-role], .sm-wrap textarea[data-role], .sm-wrap input[data-role] { max-width: 100%; box-sizing: border-box; }
+    .sm-wrap label { white-space: normal; }
+    .sm-wrap code, .sm-wrap .sm-mono { overflow-wrap: anywhere; }
+}
 .sm-wrap .sm-knopfreihe .sm-btn, .sm-wrap a.sm-btn, .sm-wrap button.sm-btn {
     flex: 0 0 auto; min-width: 250px; text-align: center; display: inline-flex;
     align-items: center; justify-content: center; line-height: 1.25;
@@ -197,6 +212,7 @@ Plugin::createHeader(isset($zng_skripte[$zng_tab]) ? $zng_skripte[$zng_tab] : ar
 
 <div class="sm-tabs">
   <a href="index.php?form=settings" data-ajax="false" class="sm-tab<?= $zng_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings"><?= zng_e(zng_t('REITER.EINSTELLUNGEN')) ?></a>
+  <a href="index.php?form=schaubild" data-ajax="false" class="sm-tab<?= $zng_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild"><?= zng_e(zng_t('SCHAUBILD.REITER')) ?></a>
   <a href="index.php?form=devices" data-ajax="false" class="sm-tab<?= $zng_tab === 'tab-devices' ? ' sm-active' : '' ?>" data-ziel="tab-devices"><?= zng_e(zng_t('REITER.GERAETE')) ?></a>
   <a href="index.php?form=mqtt" data-ajax="false" class="sm-tab<?= $zng_tab === 'tab-mqtt' ? ' sm-active' : '' ?>" data-ziel="tab-mqtt">MQTT</a>
   <a href="index.php?form=loxone" data-ajax="false" class="sm-tab<?= $zng_tab === 'tab-loxone' ? ' sm-active' : '' ?>" data-ziel="tab-loxone"><?= zng_e(zng_t('REITER.LOXONE')) ?></a>
@@ -209,6 +225,14 @@ Plugin::createHeader(isset($zng_skripte[$zng_tab]) ? $zng_skripte[$zng_tab] : ar
 <div class="sm-seite<?= $zng_tab === 'tab-settings' ? ' sm-active' : '' ?>" id="tab-settings">
 <div class="sm-hinweis"><?= zng_t('KOPF.WAS_IST_DAS') ?></div>
 <?php if ($zng_tab === 'tab-settings') { zng_bereich_settings($twig); } ?>
+</div>
+
+<div class="sm-seite<?= $zng_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" id="tab-schaubild">
+<?php if ($zng_tab === 'tab-schaubild') { ?>
+<h2><?= zng_e(zng_t('SCHAUBILD.REITER')) ?></h2>
+<?= zng_einmal_html('schaubild') ?>
+<?= schaubild_reiter_html($zng_sb, $zng_sb_felder) ?>
+<?php } ?>
 </div>
 
 <div class="sm-seite<?= $zng_tab === 'tab-devices' ? ' sm-active' : '' ?>" id="tab-devices">
@@ -232,5 +256,6 @@ Plugin::createHeader(isset($zng_skripte[$zng_tab]) ? $zng_skripte[$zng_tab] : ar
 </div>
 
 </div>
+<script src="beschriftung.js?v=<?= (int) @filemtime(__DIR__ . '/beschriftung.js') ?>" defer></script>
 <?php
 LBWeb::lbfooter();

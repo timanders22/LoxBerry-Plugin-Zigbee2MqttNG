@@ -121,7 +121,7 @@ function zng_formulare_post()
         return;
     }
     $formular = isset($_POST["formular"]) && is_string($_POST["formular"]) ? $_POST["formular"] : "";
-    $reiter = array("meldungen" => "settings", "sperre" => "settings", "schalten" => "test", "sicherung" => "settings");
+    $reiter = array("meldungen" => "settings", "sperre" => "settings", "schalten" => "test", "sicherung" => "settings", "schaubild" => "schaubild");
     $ziel = isset($reiter[$formular]) ? $reiter[$formular] : "settings";
     $soll = zng_formtoken();
     $ist = isset($_POST["formtoken"]) && is_string($_POST["formtoken"]) ? $_POST["formtoken"] : "";
@@ -133,6 +133,11 @@ function zng_formulare_post()
     if (!isset($reiter[$formular])) {
         zng_einmal_schreiben(array("reiter" => $ziel, "art" => "fehler", "titel" => zng_t("Formular.Abgewiesen"),
             "texte" => array(zng_t("Formular.Unbekannt"))));
+        zng_umleiten($ziel);
+    }
+    if ($formular === "schaubild") {
+        list($ok, $satz) = schaubild_absenden(require __DIR__ . "/schaubild_linie.php", $_POST);
+        zng_einmal_schreiben(array("reiter" => $ziel, "art" => $ok ? "ok" : "fehler", "texte" => array($satz)));
         zng_umleiten($ziel);
     }
     $log = LBLog::newLog(["name" => "Service"]);
