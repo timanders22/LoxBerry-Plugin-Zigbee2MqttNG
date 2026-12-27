@@ -31,7 +31,8 @@ case "$3" in
     ''|.|..|*/*) ;;
     *)  if [ -n "$5" ] && [ -d "$5/data/plugins" ] && [ -f "$5/config/system/general.json" ]; then
             for UPGD_R in "$5/data/plugins/$3.upgrade_daten" "$5/data/plugins/$3.upgrade_daten.neu" \
-                          "$5/data/plugins/$3.upgrade_daten.alt"; do
+                          "$5/data/plugins/$3.upgrade_daten.alt" "$5/data/plugins/$3.upgrade_anfang" \
+                          "$5/data/plugins/$3.upgrade_anfang.neu"; do
                 [ -e "$UPGD_R" ] || [ -L "$UPGD_R" ] || continue
                 rm -rf "$UPGD_R"
                 if [ -e "$UPGD_R" ] || [ -L "$UPGD_R" ]; then
@@ -140,7 +141,7 @@ fi
 # was taken over - without Zigbee2MqttNG no Zigbee runs any more
 for ORIG in zigbee2mqtt zigbee2lox; do
     if [ -d "$LBPCONFIG/$ORIG" ] && ! systemctl is-enabled --quiet "$ORIG" 2>/dev/null; then
-        echo "<WARNING> The plugin $ORIG is still installed, but its service was switched off when Zigbee2MqttNG took over the network. Without Zigbee2MqttNG no Zigbee device works now. To use $ORIG again: as root systemctl enable --now $ORIG (as user loxberry: sudo systemctl enable --now $ORIG). Its automatic updates were switched off as well (LoxBerry, Plugin management)."
+        echo "<WARNING> The plugin $ORIG is still installed, but its service was switched off when Zigbee2MqttNG took over the network. Without Zigbee2MqttNG no Zigbee device works now. To use $ORIG again: as root systemctl enable --now $LBPCONFIG/$ORIG/$ORIG.service (as user loxberry: with sudo in front), then save the settings of $ORIG once - its MQTT subscriptions were emptied. Its automatic updates were switched off as well (LoxBerry, Plugin management)."
     fi
 done
 
@@ -154,6 +155,8 @@ if [ -n "$PDIR" ] && [ -d "$LBPCONFIG" ]; then
     if [ -f "$LBPCONFIG/$PDIR.lief_vorher" ]; then
         rm -f "$LBPCONFIG/$PDIR.lief_vorher" && echo "<INFO> Marker $PDIR.lief_vorher removed"
     fi
+    rm -f "$LBPCONFIG/$PDIR.angehalten" "$LBPCONFIG/$PDIR.erstinstallation" "$LBPDATA/$PDIR.upgrade_laeuft"
+    [ -z "$LBPDATA" ] || rm -rf "$LBPDATA/$PDIR".beiseite.* "$LBPDATA/$PDIR.uebernahme"
     for f in "$LBPCONFIG/$PDIR".backup.* "$LBPCONFIG/$PDIR".alt.*; do
         if [ -f "$f" ]; then
             : > "$f"

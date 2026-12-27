@@ -1145,7 +1145,7 @@ export default class Zigbee2MqttNGExtension {
     }
 
     // unix seconds of the last message of the device (herdsman lastSeen, ms;
-    // checked in zigbee2mqtt 2.12.0: lib/extension/availability.ts), -1 without
+    // checked in zigbee2mqtt 2.14.4: lib/extension/availability.ts), -1 without
     lastSeen(ieee) {
         try {
             const d = this.zigbee.resolveEntity(ieee);

@@ -40,7 +40,8 @@ if ($befehl === "ziehen") {
         if (!is_file($d[0])) {
             continue;
         }
-        $ergebnis = zng_zweitschrift_ziehen($d[0], $d[1], $konfig, $name);
+        $ergebnis = zng_ist_werk($d[0], $name) && zng_konfig_verloren($d[0], $d[1], $konfig, $name)
+            ? "ohne_inhalt" : zng_zweitschrift_ziehen($d[0], $d[1], $konfig, $name);
         $ziel = zng_zweitschrift_pfad($konfig, $name);
         if ($ergebnis === "gezogen") {
             echo "<OK> Second copy of $name written: $ziel\n";
@@ -52,7 +53,7 @@ if ($befehl === "ziehen") {
         } elseif ($ergebnis === "ohne_yaml") {
             echo "<WARNING> php-yaml is not loaded – $name could not be checked; its second copy stays unchanged" . (is_file($ziel) ? " ($ziel)" : "") . "\n";
         } elseif ($ergebnis === "ohne_inhalt") {
-            echo "<WARNING> $name is not readable or empty - its second copy was left unchanged" . (is_file($ziel) ? " ($ziel)" : "") . "\n";
+            echo "<WARNING> $name is not readable, empty or as delivered - its second copy was left unchanged" . (is_file($ziel) ? " ($ziel)" : "") . "\n";
         } else {
             echo "<WARNING> Second copy of $name could not be written: $ziel\n";
             $rc = 1;

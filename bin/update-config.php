@@ -6,10 +6,11 @@
  * changed broker credentials of the MQTT gateway are picked up.
  *
  * 4.1.1 (B1, B2): before anything is written, mqtt.json, service.json and
- * configuration.yaml are checked. A file that exists but cannot be read is
- * never replaced by defaults - for configuration.yaml that would cost the
- * network key, the PAN IDs and the channel, i.e. every paired device. It
- * is kept as <file>.kaputt (0600) and written back once from its second
+ * configuration.yaml are checked. A file that cannot be read, or is missing
+ * or empty while its second copy carries content, is never replaced by
+ * defaults - for configuration.yaml that would cost the network key, the
+ * PAN IDs and the channel, i.e. every paired device. A damaged file is kept
+ * as <file>.kaputt (0600), and the file is written back once from its second
  * copy next to the config folder if that copy is readable. Otherwise
  * nothing is written, the file "startsperre" stops the start (second
  * ExecStartPre of the service) and the reason is logged and notified once.
@@ -64,6 +65,13 @@ if (in_array("ohne_yaml", $lage, true) || !function_exists("yaml_emit")) {
     exit(4);
 }
 
+function zng_heilung_melden($name, $kaputtDatei)
+{
+    global $konfigOrdner;
+    LOGWARN("$name was missing, empty or damaged and was restored from its second copy " . zng_zweitschrift_pfad($konfigOrdner, $name) . "." . ($kaputtDatei !== "" ? " The damaged file is kept as $kaputtDatei." : "") . " Please check the settings.");
+    notify(LBPPLUGINDIR, "zigbee", "Zigbee2MqttNG: $name fehlte oder war leer oder beschädigt und wurde aus der Zweitschrift wiederhergestellt." . ($kaputtDatei !== "" ? " Die beschädigte Datei liegt als $kaputtDatei." : "") . " Bitte die Einstellungen prüfen.", true);
+}
+
 $gesperrt = array();
 $nurGenerate = true;
 foreach ($kaputt as $name) {
@@ -75,17 +83,16 @@ foreach ($kaputt as $name) {
         // exists (coordinator_backup.json) - writing it back would form a new
         // network. Not written, start blocked with its own reason.
         $gesperrt[] = $name . "(generate)";
-        LOGCRIT("$name is damaged and its second copy still carries GENERATE. Writing it back would form a new Zigbee network and cut off every device - nothing was written, zigbee2mqtt is not started. The unreadable file is kept as $kaputtDatei; coordinator_backup.json stays in the data folder.");
+        LOGCRIT("$name is damaged and its second copy still carries GENERATE. Writing it back would form a new Zigbee network and cut off every device - nothing was written, zigbee2mqtt is not started. " . ($kaputtDatei !== "" ? "The unreadable file is kept as $kaputtDatei; " : "") . "coordinator_backup.json stays in the data folder.");
         notify(LBPPLUGINDIR, "zigbee", "Zigbee2MqttNG: " . (isset($L["Notify.Generate"]) ? $L["Notify.Generate"] : "configuration.yaml ist beschädigt, und ihre Zweitschrift trägt noch GENERATE. Ein Zurückschreiben würde ein neues Zigbee-Netz anlegen und alle Geräte trennen – zigbee2mqtt wird nicht gestartet. Die Sicherung coordinator_backup.json liegt im Datenordner; was zu tun ist, steht im Reiter Einstellungen."), true);
         continue;
     }
     if ($aktion === "geheilt") {
-        LOGWARN("$name could not be read. The unreadable file is kept as $kaputtDatei; $name was restored from its second copy " . zng_zweitschrift_pfad($konfigOrdner, $name) . ". Please check the settings.");
-        notify(LBPPLUGINDIR, "zigbee", "Zigbee2MqttNG: $name war beschädigt und wurde aus der Zweitschrift wiederhergestellt. Die beschädigte Datei liegt als $kaputtDatei. Bitte die Einstellungen prüfen.", true);
+        zng_heilung_melden($name, $kaputtDatei);
     } else {
         $gesperrt[] = $name;
         $nurGenerate = false;
-        LOGCRIT("$name could not be read and has no readable second copy. It is kept unchanged (copy: $kaputtDatei). Nothing was written, zigbee2mqtt is not started.");
+        LOGCRIT("$name could not be read and could not be restored from a second copy. It is kept unchanged" . ($kaputtDatei !== "" ? " (copy: $kaputtDatei)" : "") . ". Nothing was written, zigbee2mqtt is not started.");
     }
 }
 if ($gesperrt) {
@@ -102,6 +109,19 @@ if ($gesperrt) {
 if (is_file($sperre)) {
     zng_sperre_schreiben(array());
     LOGOK("All configuration files are readable again - start block removed");
+}
+// eine fehlende coordinator_backup.json legt zigbee2mqtt selbst neu an, eine beschaedigte nicht
+$backupDatei = dirname($serviceConfigFile) . "/coordinator_backup.json";
+foreach (array("meldungen.json" => $meldungenFile, "coordinator_backup.json" => $backupDatei) as $name => $datei) {
+    if (($datei === $backupDatei && !file_exists($datei)) || !zng_konfig_verloren($datei, "json", $konfigOrdner, $name)) {
+        continue;
+    }
+    list($aktion, $kaputtDatei) = zng_konfig_heilen($datei, "json", $konfigOrdner, $name);
+    if ($aktion === "geheilt") {
+        zng_heilung_melden($name, $kaputtDatei);
+    } else {
+        LOGERR("$name is missing, empty or damaged and could not be written back from its second copy (disk full or no permission?)");
+    }
 }
 
 $rawMqtt = zng_read_json($mqttconfigfile, array());

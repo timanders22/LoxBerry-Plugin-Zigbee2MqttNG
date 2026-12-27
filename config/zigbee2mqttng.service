@@ -10,6 +10,8 @@ Environment=PATH=/opt/zigbee2mqttng/node/bin:/usr/local/sbin:/usr/local/bin:/usr
 EnvironmentFile=-REPLACELBPCONFIGDIR/service.env
 # Brings configuration.yaml up to date before every start, e.g. after the
 # broker credentials of the MQTT gateway changed. A failure does not block the start.
+# Links the data folder and brings it back after an update cut short (power cut) - or zigbee2mqtt does not start
+ExecStartPre=/bin/sh REPLACELBPBINDIR/daten_zurueck.sh REPLACELBPDATADIR
 ExecStartPre=-/usr/bin/php REPLACELBPBINDIR/update-config.php
 # 4.1.1 (B1/B2): update-config.php writes the file "startsperre" when a
 # configuration file cannot be read and has no readable second copy. Then

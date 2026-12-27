@@ -204,7 +204,7 @@ class MqttConfig
      */
     public static function lage()
     {
-        return zng_json_lage(LBPCONFIGDIR . "/mqtt.json");
+        return zng_datei_lage(LBPCONFIGDIR . "/mqtt.json", "json", LBPCONFIGDIR, "mqtt.json");
     }
 
     /**
@@ -252,10 +252,11 @@ class MqttConfig
         // 4.1.1 (B4): in one piece and 0600 (broker password); the second
         // copy next to the config folder follows a readable state only
         $mqttconfigfile = LBPCONFIGDIR . "/mqtt.json";
-        if (!zng_schreiben_wenn_anders($mqttconfigfile, $this->toJson(), ZNG_MODUS_GEHEIM)) {
+        if (zng_konfig_verloren($mqttconfigfile, "json", LBPCONFIGDIR, "mqtt.json")
+            || !zng_schreiben_wenn_anders($mqttconfigfile, $this->toJson(), ZNG_MODUS_GEHEIM)) {
             return false;
         }
-        zng_zweitschrift_ziehen($mqttconfigfile, "json", LBPCONFIGDIR, "mqtt.json");
+        zng_zweitschrift_nachziehen($mqttconfigfile, LBPCONFIGDIR, "mqtt.json");
         return true;
     }
 

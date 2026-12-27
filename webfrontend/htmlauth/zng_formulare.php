@@ -51,10 +51,40 @@ function zng_formtoken_feld()
     return '<input type="hidden" name="formtoken" value="' . zng_e(zng_formtoken()) . '">';
 }
 
+/** Holt beim Oeffnen der Seite verlorene Einstellungen aus ihrer Zweitschrift zurueck, vor allem anderen; eine Protokollzeile. */
+function zng_seite_heilen()
+{
+    $namen = zng_zweitschriften_heilen()["geheilt"];
+    if (!$namen) {
+        return;
+    }
+    $GLOBALS["log"] = LBLog::newLog(["name" => "Service"]);
+    LOGSTART("Second copies");
+    LOGWARN(implode(", ", $namen) . " missing, empty or damaged - restored from the second copy next to the config folder. Please check the settings.");
+    LOGEND("Second copies");
+}
+
+/** Was zng_seite_heilen() getan hat: Liste array(CSS-Klasse, Text) */
+function zng_geheilt_texte()
+{
+    $h = zng_zweitschriften_heilen();
+    $aus = array();
+    if ($h["geheilt"]) {
+        $aus[] = array("sm-warnung", sprintf(zng_t("Konfig.ZWEIT_GEHEILT"), implode(", ", $h["geheilt"])));
+    }
+    if ($h["fehler"]) {
+        $aus[] = array("sm-fehler", sprintf(zng_t("Konfig.ZWEIT_FEHLER"), implode(", ", $h["fehler"])));
+    }
+    return $aus;
+}
+
 /** Writes the one-time message for the following GET (0600, data folder) */
 function zng_einmal_schreiben(array $daten)
 {
     global $einmalmeldungFile;
+    foreach (zng_geheilt_texte() as $t) {
+        $daten["texte"][] = $t[1];
+    }
     $daten["zeit"] = time();
     zng_schreiben_atomar($einmalmeldungFile, json_encode($daten, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), ZNG_MODUS_GEHEIM);
 }

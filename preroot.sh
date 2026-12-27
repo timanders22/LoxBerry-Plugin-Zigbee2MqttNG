@@ -67,22 +67,28 @@ PBIN=$LBPBIN/$PDIR
 # the config folder (it survives purge_installation). postroot.sh starts
 # zigbee2mqtt after an update only with it; a stopped service stays stopped.
 LIEF_VORHER="$LBPCONFIG/$PDIR.lief_vorher"
-# a marker left by an earlier, broken update says nothing about now
-rm -f "$LIEF_VORHER"
+# a marker left by an earlier update says nothing about now - unless that
+# update was cut short: then the service is off because of it, not because
+# of the button "Stop" pressed since
+if [ -f "$LIEF_VORHER" ] && { [ -f "$LBPDATA/$PDIR.upgrade_laeuft" ] || [ -d "$LBPDATA/$PDIR.upgrade_daten/daten" ]; } && [ ! "$LBPCONFIG/$PDIR.angehalten" -nt "$LIEF_VORHER" ]; then
+	date +%s > "$LIEF_VORHER"
+else
+	rm -f "$LIEF_VORHER"
+fi
 
-# 4.2.5 (V6): stop first, then remove the link - zigbee2mqtt must not run
-# without its data folder
+# an installation cut short as root leaves files that loxberry cannot write
+for x in "$PDATA" "$PCONFIG" "$LBPCONFIG/$PDIR".backup.*; do
+	[ ! -e "$x" ] || chown -R loxberry:loxberry "$x"
+done
+# cut short between the two renames of postroot.sh
+[ -e /opt/zigbee2mqttng ] || [ ! -d /opt/zigbee2mqttng.old ] || mv -T /opt/zigbee2mqttng.old /opt/zigbee2mqttng
+
 echo "<INFO> Stopping service if already running"
-if systemctl is-active --quiet zigbee2mqttng; then
+# "activating" is the restart loop of a service that does not come up
+if case "$(systemctl show -p ActiveState --value zigbee2mqttng 2>/dev/null)" in active|activating|reloading) true ;; *) false ;; esac; then
 	if [ -d "$LBPCONFIG" ] && (umask 077; date +%s > "$LIEF_VORHER"); then
 		chown loxberry:loxberry "$LIEF_VORHER" 2>/dev/null
 		echo "<INFO> zigbee2mqtt runs - it is started again after the update"
 	fi
 	timeout 60 systemctl stop zigbee2mqttng || echo "<WARNING> zigbee2mqttng did not stop within 60 s"
-fi
-
-if [ -L /opt/zigbee2mqttng/data ] || [ -e /opt/zigbee2mqttng/data ]; then
-	echo "<INFO> Removing zigbee2mqtt symlink from plugin before update"
-	unlink /opt/zigbee2mqttng/data
-	echo "<INFO> The data symlink will be recreated during installation"
 fi

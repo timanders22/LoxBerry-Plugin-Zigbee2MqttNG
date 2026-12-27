@@ -182,7 +182,7 @@ class ServiceConfig {
      * 4.1.1 (B1): state of service.json - "fehlt", "ok" or "kaputt"
      */
     public static function lage() {
-        return zng_json_lage(LBPCONFIGDIR . "/service.json");
+        return zng_datei_lage(LBPCONFIGDIR . "/service.json", "json", LBPCONFIGDIR, "service.json");
     }
 
     /**
@@ -206,10 +206,11 @@ class ServiceConfig {
         // 4.1.1 (B4): in one piece and 0600 (token of the zigbee2mqtt UI);
         // the second copy follows a readable state only
         $configfile = LBPCONFIGDIR . "/service.json";
-        if (!zng_schreiben_wenn_anders($configfile, $this->toJson(), ZNG_MODUS_GEHEIM)) {
+        if (zng_konfig_verloren($configfile, "json", LBPCONFIGDIR, "service.json")
+            || !zng_schreiben_wenn_anders($configfile, $this->toJson(), ZNG_MODUS_GEHEIM)) {
             return false;
         }
-        zng_zweitschrift_ziehen($configfile, "json", LBPCONFIGDIR, "service.json");
+        zng_zweitschrift_nachziehen($configfile, LBPCONFIGDIR, "service.json");
         return true;
     }
 

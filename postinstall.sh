@@ -81,5 +81,19 @@ echo "<INFO> Plugin CONFIG folder is: $PCONFIG"
 echo "<INFO> Plugin BIN folder is: $PBIN"
 
 
+# Fresh installation: second copies of an earlier one are set aside before the page can be opened (postroot.sh builds for minutes)
+if [ ! -d "/tmp/${PTEMPDIR}_upgrade" ] && [ -f "$PBIN/zweitschrift.php" ] && ! grep -qs network_key "$PDATA/configuration.yaml"; then
+    php "$PBIN/zweitschrift.php" beiseite "$PCONFIG"
+fi
+# Update of a system whose file was missing: the default from the archive must not hide the second copy
+if [ -d "/tmp/${PTEMPDIR}_upgrade/config/$PDIR" ]; then
+    for f in mqtt.json service.json; do
+        if [ ! -f "/tmp/${PTEMPDIR}_upgrade/config/$PDIR/$f" ] && [ -s "$PCONFIG.backup.$f" ]; then
+            rm -f "$PCONFIG/$f"
+            echo "<WARNING> $f was missing before the update - its second copy is used"
+        fi
+    done
+fi
+
 # Exit with Status 0
 exit 0

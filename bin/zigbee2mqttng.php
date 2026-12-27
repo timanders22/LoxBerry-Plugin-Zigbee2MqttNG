@@ -101,7 +101,7 @@ function zng_action_values($device)
 
 /**
  * 4.2.5 (Gruppe 38, E4): does the device support OTA (bridge/devices,
- * definition.supports_ota - checked in zigbee2mqtt 2.12.0,
+ * definition.supports_ota - checked in zigbee2mqtt 2.14.4,
  * lib/extension/bridge.ts)? Same as supportsOta() in the extension.
  */
 function zng_supports_ota($device)
@@ -757,7 +757,7 @@ function zng_zigbee_channel()
     if (!empty($info["network"]["channel"])) {
         return array((int) $info["network"]["channel"], "coordinator");
     }
-    $cfg = is_file($serviceConfigFile) ? @yaml_parse_file($serviceConfigFile) : false;
+    $cfg = is_file($serviceConfigFile) && function_exists("yaml_parse_file") ? @yaml_parse_file($serviceConfigFile) : false;
     if (is_array($cfg) && !empty($cfg["advanced"]["channel"])) {
         return array((int) $cfg["advanced"]["channel"], "configuration");
     }
@@ -804,10 +804,28 @@ function zng_wifi_overlap($zigbee, $wifi)
     return "ok";
 }
 
+/** Does this plugin have a Zigbee network of its own (same question as netz_da in postroot.sh)? */
+function zng_netz_da()
+{
+    $zweit = zng_zweitschrift_pfad(zng_konfig_ordner(), "");
+    foreach (array(LBPDATADIR . "/database.db", LBPDATADIR . "/coordinator_backup.json",
+        LBPDATADIR . ".upgrade_daten/daten/database.db", $zweit . "coordinator_backup.json") as $f) {
+        if (@filesize($f)) {
+            return true;
+        }
+    }
+    foreach (array(LBPDATADIR . "/configuration.yaml", $zweit . "configuration.yaml") as $f) {
+        if (strpos((string) @file_get_contents($f), "network_key") !== false) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
  * Predecessor plugins (the original Zigbee2Mqtt and Zigbee2Lox, the former
  * name of this plugin) that are still installed. All use the same adapter, so
- * only one of them may run.
+ * only one of them may run. "offen": its network exists only there.
  */
 function zng_predecessor_plugins()
 {
@@ -818,7 +836,10 @@ function zng_predecessor_plugins()
             continue;
         }
         $active = trim((string) shell_exec("systemctl is-active " . escapeshellarg($plugin["service"]) . " 2>/dev/null")) === "active";
-        $list[] = array("title" => $plugin["title"], "installed" => true, "active" => $active);
+        $daten = LBHOMEDIR . "/data/plugins/" . $folder;
+        $offen = !zng_netz_da() && (@filesize($daten . "/database.db") || @filesize($daten . "/coordinator_backup.json")
+            || is_file($daten . "/configuration.yaml") || (is_link($daten) && !file_exists($daten)));
+        $list[] = array("title" => $plugin["title"], "installed" => true, "active" => $active, "offen" => $offen);
     }
     return $list;
 }
@@ -1123,11 +1144,110 @@ function zng_zweitschrift_yaml_beiseite($configDir)
     return true;
 }
 
+/** Traegt die Zweitschrift Inhalt, der zurueckgeschrieben werden darf? */
+function zng_zweitschrift_gut($art, $configDir, $name)
+{
+    $zweit = zng_zweitschrift_pfad($configDir, $name);
+    if ($art === "yaml") {
+        list($lage, $data) = zng_yaml_lesen($zweit);
+        return $lage === "ok" && is_array($data) && count($data) > 0;
+    }
+    return zng_json_lage($zweit) === "ok" && count((array) json_decode((string) @file_get_contents($zweit), true)) > 0;
+}
+
+/** Stehen in dieser Datei nur die Werte, mit denen das Plugin sie ausliefert? */
+function zng_ist_werk($file, $name)
+{
+    $werk = array(
+        "mqtt.json" => array("usemqttgateway" => "true", "topic" => "zigbee2mqtt", "username" => "", "password" => "",
+            "server" => "", "port" => "", "registerMqttTopic" => true, "forwardMode" => "devices", "hausTopics" => false),
+        "service.json" => array("port" => "", "adapter" => "", "baudrate" => "", "rtscts" => "", "enableUI" => false,
+            "frontendPort" => "8881", "frontendAuth" => true, "frontendToken" => "", "channel" => "", "availability" => true,
+            "notifyOffline" => true, "notifyBattery" => true, "batteryThreshold" => "15"),
+    );
+    $d = isset($werk[$name]) ? json_decode((string) @file_get_contents($file), true) : null;
+    if (!is_array($d)) {
+        return false;
+    }
+    foreach ($d as $k => $v) {
+        if (!array_key_exists($k, $werk[$name]) || $werk[$name][$k] !== $v) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/** Wie zng_json_lage() und zng_yaml_lesen(); fehlend, ohne Inhalt oder im Auslieferungszustand neben einer guten Zweitschrift ist "kaputt". */
+function zng_datei_lage($file, $art, $configDir, $name)
+{
+    if ($art === "yaml") {
+        list($lage) = zng_yaml_lesen($file, zng_zweitschrift_pfad($configDir, $name));
+        $leer = $lage === "fehlt";
+    } else {
+        $lage = zng_json_lage($file);
+        $leer = $lage === "fehlt" || ($lage === "ok" && (!json_decode((string) @file_get_contents($file), true)
+            || (zng_ist_werk($file, $name) && !zng_ist_werk(zng_zweitschrift_pfad($configDir, $name), $name))));
+    }
+    return $leer && zng_zweitschrift_gut($art, $configDir, $name) ? "kaputt" : $lage;
+}
+
+/** Fehlt die Datei, ist sie leer oder beschaedigt, waehrend ihre Zweitschrift Inhalt traegt? */
+function zng_konfig_verloren($file, $art, $configDir, $name)
+{
+    return zng_datei_lage($file, $art, $configDir, $name) === "kaputt" && zng_zweitschrift_gut($art, $configDir, $name);
+}
+
+/** Zieht die Zweitschrift einer JSON-Datei nach; misslingt das, faellt die alte weg: Geloeschtes darf nicht wiederkommen. */
+function zng_zweitschrift_nachziehen($file, $configDir, $name)
+{
+    if (zng_zweitschrift_ziehen($file, "json", $configDir, $name) === "fehler") {
+        @unlink(zng_zweitschrift_pfad($configDir, $name));
+    }
+}
+
 /**
- * B1/B2: a file that exists but cannot be read. It stays where it is and
- * is copied to <file>.kaputt (0600) for the record. If its second copy is
- * readable, that is written back once ("geheilt"); otherwise nothing is
- * written ("gesperrt"). Returns array(action, path of the .kaputt copy)
+ * Beim Oeffnen der Seite: verlorene Dateien einmal aus ihrer Zweitschrift zurueckschreiben.
+ * Rueckgabe array('geheilt' => Namen, 'fehler' => Namen); weitere Aufrufe liefern dasselbe Ergebnis.
+ */
+function zng_zweitschriften_heilen()
+{
+    global $meldungenFile;
+    static $erg = null;
+    if ($erg !== null) {
+        return $erg;
+    }
+    $erg = array("geheilt" => array(), "fehler" => array());
+    $ordner = zng_konfig_ordner();
+    foreach (zng_konfig_dateien() + array("meldungen.json" => array($meldungenFile, "json")) as $name => $d) {
+        list($datei, $art) = $d;
+        if (!zng_konfig_verloren($datei, $art, $ordner, $name)) {
+            continue;
+        }
+        if ($art === "yaml") {
+            if (in_array("rueckkopie", zng_sperre_gruende(), true)) {
+                continue;
+            }
+            // zigbee2mqtt schreibt die Datei selbst, der erste Blick kann mitten hinein fallen
+            usleep(300000);
+            if (!zng_konfig_verloren($datei, $art, $ordner, $name)) {
+                continue;
+            }
+        }
+        $h = zng_konfig_heilen($datei, $art, $ordner, $name);
+        if ($h[0] === "geheilt") {
+            $erg["geheilt"][] = $name;
+        } elseif (!isset($h[2])) {
+            $erg["fehler"][] = $name;
+        }
+    }
+    return $erg;
+}
+
+/**
+ * B1/B2: a file that is missing, empty or cannot be read. A damaged state
+ * is copied to <file>.kaputt (0600) for the record. If its second copy
+ * carries content, that is written back once ("geheilt"); otherwise nothing
+ * is written ("gesperrt"). Returns array(action, path of the .kaputt copy or "")
  * and, for configuration.yaml, a third element "generate" (see below).
  * 4.2.5 (V1): a second copy that still carries GENERATE is never written
  * back once coordinator_backup.json lies next to the file - the network
@@ -1137,20 +1257,21 @@ function zng_zweitschrift_yaml_beiseite($configDir)
  */
 function zng_konfig_heilen($file, $art, $configDir, $name)
 {
-    $kaputt = $file . ".kaputt";
-    $raw = @file_get_contents($file);
-    if (is_string($raw) && !(is_file($kaputt) && @file_get_contents($kaputt) === $raw)) {
-        zng_schreiben_atomar($kaputt, $raw, ZNG_MODUS_GEHEIM);
+    $kaputt = "";
+    $raw = is_file($file) ? @file_get_contents($file) : false;
+    if (is_string($raw) && !in_array(trim($raw, " \t\r\n"), array("", "{}", "[]"), true) && !zng_ist_werk($file, $name)) {
+        $kaputt = $file . ".kaputt";
+        if (!(is_file($kaputt) && @file_get_contents($kaputt) === $raw)) {
+            zng_schreiben_atomar($kaputt, $raw, ZNG_MODUS_GEHEIM);
+        }
     }
     $zweitschrift = zng_zweitschrift_pfad($configDir, $name);
-    if ($art === "yaml") {
-        list($lage, $data) = zng_yaml_lesen($zweitschrift);
-        $gut = $lage === "ok" && is_array($data) && count($data) > 0;
-        if ($gut && zng_yaml_generate($data) && is_file(dirname($file) . "/coordinator_backup.json")) {
+    $gut = zng_zweitschrift_gut($art, $configDir, $name);
+    if ($gut && $art === "yaml") {
+        list(, $data) = zng_yaml_lesen($zweitschrift);
+        if (zng_yaml_generate($data) && is_file(dirname($file) . "/coordinator_backup.json")) {
             return array("gesperrt", $kaputt, "generate");
         }
-    } else {
-        $gut = zng_json_lage($zweitschrift) === "ok";
     }
     if ($gut && zng_schreiben_atomar($file, (string) file_get_contents($zweitschrift), ZNG_MODUS_GEHEIM)) {
         return array("geheilt", $kaputt);
@@ -1184,12 +1305,7 @@ function zng_konfig_lage()
 {
     $lage = array();
     foreach (zng_konfig_dateien() as $name => $d) {
-        if ($d[1] === "yaml") {
-            list($l) = zng_yaml_lesen($d[0], zng_zweitschrift_pfad(zng_konfig_ordner(), $name));
-        } else {
-            $l = zng_json_lage($d[0]);
-        }
-        $lage[$name] = $l;
+        $lage[$name] = zng_datei_lage($d[0], $d[1], zng_konfig_ordner(), $name);
     }
     return $lage;
 }
@@ -1341,7 +1457,7 @@ function zng_meldungen_vorgaben()
 function zng_meldungen_lage()
 {
     global $meldungenFile;
-    return zng_json_lage($meldungenFile);
+    return zng_datei_lage($meldungenFile, "json", dirname($meldungenFile), "meldungen.json");
 }
 
 /**
@@ -1387,7 +1503,7 @@ function zng_meldungen_laden()
 {
     global $meldungenFile, $configfile;
     $m = zng_meldungen_vorgaben();
-    $lage = zng_json_lage($meldungenFile);
+    $lage = zng_meldungen_lage();
     if ($lage === "ok") {
         $d = json_decode((string) @file_get_contents($meldungenFile), true);
         foreach ($m as $k => $v) {
@@ -1493,10 +1609,11 @@ function zng_meldungen_speichern($m)
 {
     global $meldungenFile;
     $roh = json_encode($m, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-    if (!is_string($roh) || !zng_schreiben_wenn_anders($meldungenFile, $roh . "\n", ZNG_MODUS_GEHEIM)) {
+    if (!is_string($roh) || zng_konfig_verloren($meldungenFile, "json", dirname($meldungenFile), "meldungen.json")
+        || !zng_schreiben_wenn_anders($meldungenFile, $roh . "\n", ZNG_MODUS_GEHEIM)) {
         return false;
     }
-    zng_zweitschrift_ziehen($meldungenFile, "json", dirname($meldungenFile), "meldungen.json");
+    zng_zweitschrift_nachziehen($meldungenFile, dirname($meldungenFile), "meldungen.json");
     return true;
 }
 
@@ -1624,6 +1741,21 @@ function zng_zahl_text($value, $min, $max, $muster)
 
 /* ---------------- the service (B10, B14) ---------------- */
 
+/** Marker of the button "Stop", next to the config folder so it survives an update. */
+function zng_angehalten_datei()
+{
+    return zng_konfig_ordner() . ".angehalten";
+}
+
+/** Stopped with the button? A reboot starts the service again, and so does every sign of life after the button. */
+function zng_angehalten($ts)
+{
+    clearstatcache();
+    $zeit = (int) @filemtime(zng_angehalten_datei());
+    $lauf = (float) @file_get_contents("/proc/uptime");
+    return $zeit > 0 && $ts <= $zeit + 5 && ($lauf <= 0 || $zeit >= time() - $lauf);
+}
+
 /**
  * Starts, restarts or stops the service and reports what it did - measured
  * afterwards (systemctl is-active, MainPID), not taken from the return
@@ -1637,6 +1769,7 @@ function zng_dienst_schalten($service, $tat)
     if (!in_array($tat, array("start", "restart", "stop"), true)) {
         return array("tat" => (string) $tat, "ok" => false, "laeuft" => false, "rc" => -1, "ausgabe" => "invalid", "zustand" => "", "pid" => 0, "sperre" => "");
     }
+    if ($tat !== "stop") { @unlink(zng_angehalten_datei()); }
     $ausgabe = array();
     $rc = 0;
     exec("sudo -n systemctl " . $tat . " " . escapeshellarg($service) . " 2>&1", $ausgabe, $rc);
@@ -1662,6 +1795,7 @@ function zng_dienst_schalten($service, $tat)
         }
         usleep(500000);
     }
+    if ($tat === "stop" && $ok) { @touch(zng_angehalten_datei()); }
     $sperre = zng_startsperre_datei();
     return array(
         "tat" => $tat,
@@ -2193,6 +2327,22 @@ function zng_v2_liste($base, $devices, $availability, $groups = array())
         }
     }
     return $rows;
+}
+
+/**
+ * Das Soll fuer den Healthcheck (Form wie in gesund.php): die Datenpunkte der Musterseiten (zng_v2_muster()), auf die
+ * eigenen Geraete uebertragen. Gruppen, Firmwarestand je Geraet und weitere Tasterwerte braucht nur, wer sie verwendet.
+ */
+function zng_v2_haken_soll($base, $devices, $availability)
+{
+    $aus = array();
+    foreach (zng_v2_liste($base, $devices, $availability) as $z) {
+        if (preg_match('#/update_verfuegbar\z#', $z["thema"]) || ($z["reset"] && !preg_match('#/aktion/single\z#', $z["thema"]))) {
+            continue;
+        }
+        $aus[] = array("thema" => $z["thema"], "name" => zng_gateway_name($z["thema"]), "noncached" => false);
+    }
+    return $aus;
 }
 
 /**

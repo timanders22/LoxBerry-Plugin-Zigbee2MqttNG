@@ -42,13 +42,13 @@ function zng_e($text)
  */
 function zng_kopf()
 {
-    global $serviceName, $bridgeDevicesFile, $availabilityFile, $bridgeInfoFile, $mqttconfigfile, $configfile;
+    global $serviceName, $bridgeDevicesFile, $availabilityFile, $bridgeInfoFile;
     $k = array();
     // Eine unlesbare Datei liefert beim Laden die Vorgaben (leeres Topic,
     // Anschluss automatisch) - das waere eine Aussage, die nicht stimmt.
     // Dieselbe Pruefung wie die Warnkaesten der Reiter Einstellungen und MQTT.
-    $mqtt_kaputt = zng_json_lage($mqttconfigfile) === 'kaputt';
-    $service_kaputt = zng_json_lage($configfile) === 'kaputt';
+    $mqtt_kaputt = MqttConfig::lage() === 'kaputt';
+    $service_kaputt = ServiceConfig::lage() === 'kaputt';
 
     // Dienst - dieselbe Abfrage wie die Zeile "Laeuft der Dienst" im Reiter Test
     $dienst = zng_service_state($serviceName);
@@ -536,8 +536,8 @@ function statusRows()
     // 4.2.5 (V9, T4-6): the version of this plugin, next to the one of zigbee2mqtt (line Version below)
     $rows[] = fassungRow();
     foreach (zng_predecessor_plugins() as $p) {
-        $rows[] = statusRow(sprintf($L["Test.Predecessor"], $p["title"]), $p["active"] ? "fail" : "hint",
-            $p["active"] ? $L["Test.PredecessorActive"] : $L["Test.PredecessorInstalled"]);
+        $rows[] = statusRow(sprintf($L["Test.Predecessor"], $p["title"]), $p["active"] || $p["offen"] ? "fail" : "hint",
+            $p["offen"] ? $L["Common.OriginalOffen"] : ($p["active"] ? $L["Test.PredecessorActive"] : $L["Test.PredecessorInstalled"]));
     }
 
     // broker and retained bridge topics
@@ -697,8 +697,8 @@ function heartbeatRow($status, $pid)
 
 /**
  * 4.1.1 (B1-B4): are the configuration files readable, is there a second
- * copy, are they for loxberry only (0600)? Read only - nothing is healed
- * here, so the line shows the state as it is.
+ * copy, are they for loxberry only (0600)? Read only; a file restored while
+ * opening the page counts as it was before.
  */
 function konfigRows()
 {
@@ -722,8 +722,14 @@ function konfigRows()
             $offen[] = $d["name"] . " " . substr(sprintf("%o", fileperms($d["datei"])), -4);
         }
     }
+    if (zng_meldungen_lage() === "kaputt") {
+        $kaputt[] = "meldungen.json";
+    }
+    $geheilt = zng_zweitschriften_heilen()["geheilt"];
     if ($kaputt) {
         $rows[] = statusRow("Test.Konfig", "fail", sprintf($L["Test.KonfigKaputt"], implode(", ", $kaputt)));
+    } elseif ($geheilt) {
+        $rows[] = statusRow("Test.Konfig", "fail", sprintf($L["Test.KonfigGeheilt"], implode(", ", $geheilt)));
     } elseif ($anzeige["sperre"] !== "") {
         $rows[] = statusRow("Test.Konfig", "fail", sprintf($L["Test.KonfigSperre"], $anzeige["sperre"]));
     } elseif ($alt) {

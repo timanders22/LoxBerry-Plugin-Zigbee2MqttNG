@@ -31,6 +31,8 @@
 # [upgrade_daten] upgrade_daten.sh (neben diesem Skript) den ganzen Datenordner.
 UPGD_ORDNER="$3"; UPGD_WURZEL="$5"
 [ -f "$(dirname "$0")/upgrade_daten.sh" ] || { echo "<FAIL> Der Baustein upgrade_daten.sh fehlt neben $(basename "$0") - das Paket ist unvollstaendig, nichts angefasst."; exit 2; }
+# [upgrade_daten] Einstellungen und Dienstmerker festhalten; nach einem abgebrochenen Update zuerst dessen Stand herstellen.
+. "$(dirname "$0")/upgrade_daten.sh" && upgrade_daten_anfang "$UPGD_ORDNER" "$UPGD_WURZEL" "$(dirname "$0")"
 
 COMMAND=$0  # Zero argument is shell command
 PTEMPDIR=$1 # First argument is temp folder during install
@@ -68,6 +70,42 @@ PCONFIG=$LBPCONFIG/$PDIR
 PSBIN=$LBPSBIN/$PDIR
 PBIN=$LBPBIN/$PDIR
 
+# 4.2.5 (Gruppe 38, V5, Regeln/06): marker "was running before". It lies NEXT
+# TO the config folder, so it survives purge_installation; postroot.sh starts
+# zigbee2mqtt after the update only with it (or on a fresh installation) and
+# removes it. A service stopped on purpose stays stopped. preroot.sh runs
+# BEFORE this script and stops the service - it writes the marker; here it is
+# only written if the service still runs (preroot could not stop it).
+LIEF_VORHER="$LBPCONFIG/$PDIR.lief_vorher"
+MARKE="$LBPDATA/$PDIR.upgrade_laeuft"
+wieder_starten() {
+    # without the link to the data folder zigbee2mqtt would start with an empty network
+    WS_RC=0
+    # zigbee2mqttng.service needs it, also when an earlier update removed the bin folder
+    [ -f "$PBIN/daten_zurueck.sh" ] || { mkdir -p "$PBIN" && cp "${PTEMPPATH}/bin/daten_zurueck.sh" "$PBIN/"; }
+    sh "${PTEMPPATH}/bin/daten_zurueck.sh" "$PDATA" || WS_RC=1
+    if [ "$GESTOPPT" = "1" ] || [ -f "$LIEF_VORHER" ]; then
+        if [ "$WS_RC" = 0 ] && sudo -n systemctl start zigbee2mqttng >/dev/null 2>&1; then
+            echo "<INFO> zigbee2mqtt started again"
+        else
+            echo "<WARNING> zigbee2mqtt could not be started again - start it on the Settings tab"
+            WS_RC=1
+        fi
+    fi
+    rm -f "$LIEF_VORHER"
+    return $WS_RC
+}
+abbrechen() {
+    echo "<FAIL> $1"
+    echo "<FAIL> The update is cancelled, nothing was changed. The Zigbee network stays as it is."
+    rm -f "$MARKE"
+    rm -rf "$LBPDATA/$PDIR.upgrade_anfang"
+    wieder_starten
+    exit 2
+}
+GESTOPPT=0
+date +%s > "$MARKE" || echo "<WARNING> The marker $MARKE could not be written"
+
 #source version file
 . ${PTEMPPATH}/version.sh
 
@@ -75,8 +113,7 @@ echo "<INFO> Checking if zigbee2mqtt repository is reachable before upgrade"
 git ls-remote --exit-code https://github.com/Koenkk/zigbee2mqtt.git refs/tags/$ZIGBEE2MQTT_VERSION
 retVal=$?
 if [ $retVal -ne 0 ]; then
-    echo "<ERROR> Could not reach zigbee2mqtt repository. Please check if your loxberry has an internet connection."
-    exit 2
+    abbrechen "Could not reach zigbee2mqtt repository. Please check if your loxberry has an internet connection."
 fi
 
 # 4.1.1 (B5): the installer removes config/ and data/ of the plugin right
@@ -86,26 +123,6 @@ fi
 # files do not change while they are copied (preroot.sh would stop it a
 # moment later anyway); on a cancelled update it is started again.
 SICHERUNG=/tmp/${PTEMPDIR}_upgrade
-# 4.2.5 (Gruppe 38, V5, Regeln/06): marker "was running before". It lies NEXT
-# TO the config folder, so it survives purge_installation; postroot.sh starts
-# zigbee2mqtt after the update only with it (or on a fresh installation) and
-# removes it. A service stopped on purpose stays stopped. preroot.sh runs
-# BEFORE this script and stops the service - it writes the marker; here it is
-# only written if the service still runs (preroot could not stop it).
-LIEF_VORHER="$LBPCONFIG/$PDIR.lief_vorher"
-abbrechen() {
-    echo "<FAIL> $1"
-    echo "<FAIL> The update is cancelled, nothing was changed. The Zigbee network stays as it is."
-    # started again right here when it ran before (stopped by preroot.sh or
-    # below) - the marker is not needed any more
-    if [ "$GESTOPPT" = "1" ] || [ -f "$LIEF_VORHER" ]; then
-        sudo -n systemctl start zigbee2mqttng >/dev/null 2>&1 && echo "<INFO> zigbee2mqtt started again"
-    fi
-    rm -f "$LIEF_VORHER"
-    exit 2
-}
-
-GESTOPPT=0
 if systemctl is-active --quiet zigbee2mqttng; then
     if (umask 077; date +%s > "$LIEF_VORHER"); then
         echo "<INFO> zigbee2mqtt runs - it is started again after the update"
@@ -126,6 +143,8 @@ umask 077
 mkdir "$SICHERUNG" "$SICHERUNG/config" "$SICHERUNG/data" || abbrechen "Could not create $SICHERUNG"
 
 echo "<INFO> Backing up existing files"
+# after a first installation or an update cut short the two folders may be missing
+mkdir -p "$PCONFIG" "$PDATA"
 cp -p -r "$PCONFIG/" "$SICHERUNG/config" || abbrechen "Copying $PCONFIG failed (disk full?)"
 cp -p -r "$PDATA/" "$SICHERUNG/data" || abbrechen "Copying $PDATA failed (disk full?)"
 
@@ -151,17 +170,7 @@ php "$PTEMPPATH/bin/zweitschrift.php" ziehen "$PCONFIG" "$PDATA"
 # abbrechen() is never reached behind "|| exit 2". It does what abbrechen() does, without the exit.
 upgd_bei_fehler() {
     echo "<FAIL> The update is cancelled, nothing was changed. The Zigbee network stays as it is."
-    zb_fw_rc=0
-    if [ "$GESTOPPT" = "1" ] || [ -f "$LIEF_VORHER" ]; then
-        if sudo -n systemctl start zigbee2mqttng >/dev/null 2>&1; then
-            echo "<INFO> zigbee2mqtt started again"
-        else
-            echo "<WARNING> zigbee2mqtt could not be started again - start it on the Settings tab"
-            zb_fw_rc=1
-        fi
-    fi
-    rm -f "$LIEF_VORHER"
-    return $zb_fw_rc
+    wieder_starten
 }
 
 # Exit with Status 0

@@ -38,6 +38,7 @@ require_once __DIR__ . '/zng_bereiche.php';
 // buttons) - form token, POST only, 303 and a one-time message (Regeln/04).
 // A POST ends here; nothing below runs for it.
 require_once __DIR__ . '/zng_formulare.php';
+zng_seite_heilen();
 zng_formulare_post();
 $zng_sb = require __DIR__ . '/schaubild_linie.php';
 $zng_sb_felder = '<input data-role="none" type="hidden" name="formular" value="schaubild"><input data-role="none" type="hidden" name="formtoken" value="' . zng_e(zng_formtoken()) . '">';
@@ -210,6 +211,7 @@ Plugin::createHeader(isset($zng_skripte[$zng_tab]) ? $zng_skripte[$zng_tab] : ar
     <td><?= zng_e($zng_kopf['mqtt']) ?><?= $zng_kopf['mqtt_klein'] !== '' ? '<br><span class="sm-klein">' . zng_e($zng_kopf['mqtt_klein']) . '</span>' : '' ?></td></tr>
 </table>
 
+<?php foreach (zng_geheilt_texte() as $zng_g) { echo '<div class="' . $zng_g[0] . '">' . zng_e($zng_g[1]) . "</div>\n"; } ?>
 <div class="sm-tabs">
   <a href="index.php?form=settings" data-ajax="false" class="sm-tab<?= $zng_tab === 'tab-settings' ? ' sm-active' : '' ?>" data-ziel="tab-settings"><?= zng_e(zng_t('REITER.EINSTELLUNGEN')) ?></a>
   <a href="index.php?form=schaubild" data-ajax="false" class="sm-tab<?= $zng_tab === 'tab-schaubild' ? ' sm-active' : '' ?>" data-ziel="tab-schaubild"><?= zng_e(zng_t('SCHAUBILD.REITER')) ?></a>

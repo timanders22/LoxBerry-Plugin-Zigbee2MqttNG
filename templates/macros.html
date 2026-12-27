@@ -119,7 +119,7 @@
 {% for p in list %}
 <div class="sm-warnung">
     <b>{{ 'Common.OriginalTitle' | trans | replace({'%s': p.title}) }}</b><br>
-    {% if p.active %}{{ 'Common.OriginalActive' | trans }}{% else %}{{ 'Common.OriginalInstalled' | trans }}{% endif %}
+    {% if p.offen %}{{ 'Common.OriginalOffen' | trans }}{% elseif p.active %}{{ 'Common.OriginalActive' | trans }}{% else %}{{ 'Common.OriginalInstalled' | trans }}{% endif %}
 </div>
 {% endfor %}
 {% endmacro %}

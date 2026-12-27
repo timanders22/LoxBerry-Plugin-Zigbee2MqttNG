@@ -188,21 +188,21 @@ function setFormData($form, $formData)
         $values["rtscts"] = (string) $formData["ServiceConfig"]["rtscts"];
     }
 
-    // 4.1.1 (B1): an unreadable file is never silently replaced. If its
-    // second copy is readable, it is restored and this save is refused (the
+    // 4.1.1 (B1): a missing or unreadable file is never silently replaced. If
+    // its second copy is readable, it is restored and this save is refused (the
     // form showed defaults); without a second copy the form replaces it,
     // and the unreadable file stays as .kaputt.
     $datei = $form == "ServiceConfig" ? LBPCONFIGDIR . "/service.json" : LBPCONFIGDIR . "/mqtt.json";
-    if (zng_json_lage($datei) === "kaputt") {
+    if (zng_datei_lage($datei, "json", LBPCONFIGDIR, basename($datei)) === "kaputt") {
         LOGSTART("Save " . basename($datei));
         list($aktion, $kaputt) = zng_konfig_heilen($datei, "json", LBPCONFIGDIR, basename($datei));
         if ($aktion === "geheilt") {
-            LOGWARN(basename($datei) . " was unreadable (kept as $kaputt) and was restored from its second copy - the save was refused");
+            LOGWARN(basename($datei) . " was missing, empty or damaged" . ($kaputt !== "" ? " (kept as $kaputt)" : "") . " and was restored from its second copy - the save was refused");
             LOGEND("Save refused");
             sendresponse(200, "application/json", json_encode(array("result" => false, "errors" => array(
                 array("form" => $form, "message" => sprintf($L["Konfig.GeheiltNeuLaden"], basename($datei)))))));
         }
-        LOGWARN(basename($datei) . " was unreadable (kept as $kaputt); it is replaced by the values of the form");
+        LOGWARN(basename($datei) . " was unreadable" . ($kaputt !== "" ? " (kept as $kaputt)" : "") . "; it is replaced by the values of the form");
         LOGEND("Save");
     }
 
