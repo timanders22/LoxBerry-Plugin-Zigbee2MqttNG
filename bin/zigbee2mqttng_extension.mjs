@@ -42,7 +42,9 @@
 // Do not edit the copy in data/external_extensions - it is overwritten.
 
 import {execFile} from "node:child_process";
+import {createHash} from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const HAUS_BASE = "haus";
@@ -70,6 +72,11 @@ const UMLAUTS = [["ä", "ae"], ["ö", "oe"], ["ü", "ue"], ["ß", "ss"], ["Ä", 
 // published there before this time, so a foreign value is known beforehand.
 const FOREIGN_WAIT_MS = 3000;
 const NOTIFY_DELAY_MS = 60000;
+// zigbee2mqtt reports devices offline on every start until they answered: wait longer then
+const NOTIFY_START_MS = 300000;
+// A run without an answer: again after a minute, then the gaps double up to 15 minutes (seconds)
+const nochWarten = (seit, zuletzt, jetzt) => jetzt >= zuletzt && jetzt - zuletzt < Math.min(900, Math.max(60, zuletzt - seit));
+const sekunden = () => Math.floor(Date.now() / 1000);
 // Heartbeat below <topic>/ - must match zng_subscription_lines() and the
 // templates in bin/zigbee2mqttng.php
 export const HEARTBEAT_TOPIC = "zigbee2mqttng";
@@ -167,6 +174,22 @@ export function writeIfChanged(file, content) {
         }
         return false;
     }
+}
+
+// Where a file of the data folder is kept while the folder cannot be written (card full, locked).
+// MUST BE THE SAME PATH AS meld_merker_ersatz() IN meldung.php
+export function ersatz(file) {
+    try {
+        file = path.join(fs.realpathSync(path.dirname(path.dirname(file))), path.basename(path.dirname(file)), path.basename(file));
+    } catch {
+        // no such folder: the path as it is
+    }
+    return path.join(os.tmpdir(), `meld_merker_${createHash("md5").update(file).digest("hex").slice(0, 10)}_${path.basename(file)}`);
+}
+
+// Where it is right now, for reading
+function ort(file) {
+    return fs.existsSync(ersatz(file)) ? ersatz(file) : file;
 }
 
 // Same rule as haus_name() in Matter2Lox: lower case, umlauts spelled out,
@@ -384,6 +407,10 @@ export default class Zigbee2MqttNGExtension {
         this.notifyQueue = [];
         this.notifyTimer = null;
         this.notified = {};
+        this.notifyPending = new Set();
+        // runs of notify.php without an answer so far: {events, seit, zuletzt, abgelegt}
+        this.notifyOpen = [];
+        this.notifyBusy = new Set();
         this.conflicts = new Set();
         this.heartbeatTimer = null;
         this.heartbeatCount = 0;
@@ -408,7 +435,12 @@ export default class Zigbee2MqttNGExtension {
         const dataDir = process.env.ZIGBEE2MQTT_DATA || path.join(process.cwd(), "data");
         this.cfg = readJson(path.join(dataDir, "zigbee2mqttng.json"), {});
         this.base = this.settings.get().mqtt.base_topic;
-        this.notified = readJson(this.cfg.notifyFile, {});
+        // an occasion that is switched off keeps no marker: switched on again, it reports again
+        const meldet = {offline: this.cfg.notifyOffline, battery: this.cfg.notifyBattery, alarm: this.cfg.notifyAlarm};
+        const {open, ...notified} = readJson(ort(this.cfg.notifyFile ?? ""), {}) ?? {};
+        this.notifyOpen = Array.isArray(open) ? open : [];
+        this.notified = Object.fromEntries(Object.entries(notified).filter(([key]) => meldet[key.split(":")[0]] ?? true));
+        this.saveNotified();
         this.ota = readJson(this.cfg.otaFile, {});
         if (typeof this.ota !== "object" || this.ota === null || Array.isArray(this.ota)) {
             this.ota = {};
@@ -462,6 +494,7 @@ export default class Zigbee2MqttNGExtension {
         this.erreichbarTimer = null;
         clearTimeout(this.foreignTimer);
         clearTimeout(this.notifyTimer);
+        this.dropPendingOffline();
         this.flushNotifications();
         this.eventBus.removeListeners(this);
         for (const f of this.familienAn()) {
@@ -507,6 +540,7 @@ export default class Zigbee2MqttNGExtension {
         if (zaehler > 0 && zaehler % HAUS_VOLL_TAKT === 0 && this.foreignReady) {
             await this.syncHaus(true);
         }
+        this.nachholen();
         // 4.2.5 (device test 28.10.): silent devices, every heartbeat
         await this.stummTakt().catch((e) => this.logger.warning(`Zigbee2MqttNG: ${e}`));
     }
@@ -727,7 +761,7 @@ export default class Zigbee2MqttNGExtension {
             const key = `update:${name}`;
             if (this.notified[key] !== String(eintrag.latest)) {
                 this.notified[key] = String(eintrag.latest);
-                this.queueNotification(`update:${name}:${eintrag.latest}`);
+                this.queueNotification(`update:${name}:${eintrag.latest}`, key);
             }
         }
     }
@@ -782,19 +816,33 @@ export default class Zigbee2MqttNGExtension {
         const key = `offline:${name}`;
         if (offline && !this.notified[key]) {
             this.notified[key] = Date.now();
-            this.queueNotification(`offline:${name}`);
+            this.queueNotification(key, key);
         } else if (!offline && this.notified[key]) {
             delete this.notified[key];
             this.saveNotified();
+            this.notifyQueue = this.notifyQueue.filter((e) => e !== key);
         }
+    }
+
+    // Not yet sent when stopping: forgotten, the next start checks the devices again
+    dropPendingOffline() {
+        const offen = this.notifyQueue.filter((e) => e.startsWith("offline:"));
+        if (offen.length === 0) {
+            return;
+        }
+        for (const key of offen) {
+            delete this.notified[key];
+        }
+        this.saveNotified();
+        this.notifyQueue = this.notifyQueue.filter((e) => !offen.includes(e));
     }
 
     trackBattery(name, level) {
         const key = `battery:${name}`;
         const threshold = Number(this.cfg.batteryThreshold) || 15;
         if (level <= threshold && !this.notified[key]) {
-            this.notified[key] = Date.now();
-            this.queueNotification(`battery:${name}:${level}`);
+            this.notified[key] = String(level);
+            this.queueNotification(`battery:${name}:${level}`, key);
         } else if (level > threshold + 10 && this.notified[key]) {
             // a new battery: report again next time
             delete this.notified[key];
@@ -816,22 +864,55 @@ export default class Zigbee2MqttNGExtension {
         }
     }
 
+    // <type>:<device>[:<art>] of an event that still holds
+    haelt(event) {
+        const pos = /^(battery|update):/.test(event) ? event.lastIndexOf(":") : event.length;
+        const wert = this.notified[event.slice(0, pos)];
+        return Boolean(wert) && (pos === event.length || wert === event.slice(pos + 1));
+    }
+
+    // Without the events still waiting and those nobody heard (notifySilent): the next start reports them
     saveNotified() {
-        writeIfChanged(this.cfg.notifyFile, JSON.stringify(this.notified, null, 1));
+        for (const lauf of this.notifyOpen) {
+            lauf.events = lauf.events.map((e) => e.startsWith("vorbei:") || this.haelt(e) ? e : `vorbei:${e}`);
+        }
+        this.notifyOpen = this.notifyOpen.filter((lauf) => lauf.events.some((e) => !e.startsWith("vorbei:")));
+        const silent = this.cfg.notifySilent ?? [];
+        const sent = Object.entries(this.notified).filter(([key]) => !this.notifyPending.has(key) && !silent.includes(key.split(":")[0]));
+        if (!this.cfg.notifyFile) {
+            return;
+        }
+        const text = JSON.stringify({...Object.fromEntries(sent), ...(this.notifyOpen.length > 0 ? {open: this.notifyOpen} : {})}, null, 1);
+        writeIfChanged(this.cfg.notifyFile, text);
+        try {
+            if (fs.readFileSync(this.cfg.notifyFile, "utf8") === text) {
+                fs.rmSync(ersatz(this.cfg.notifyFile), {force: true});
+                return;
+            }
+        } catch {
+            // the folder is locked
+        }
+        writeIfChanged(ersatz(this.cfg.notifyFile), text);
     }
 
     // Collects the events of a minute into one notification, so a power cut
     // does not send one notification per device.
-    queueNotification(event) {
+    queueNotification(event, key) {
+        this.notifyPending.add(key);
         this.saveNotified();
         this.notifyQueue.push(event);
         if (this.notifyTimer === null) {
-            this.notifyTimer = setTimeout(() => this.flushNotifications(), NOTIFY_DELAY_MS);
+            const nachStart = Date.now() - this.started < NOTIFY_DELAY_MS;
+            this.notifyTimer = setTimeout(() => this.flushNotifications(), nachStart ? NOTIFY_START_MS : NOTIFY_DELAY_MS);
         }
     }
 
     flushNotifications() {
         this.notifyTimer = null;
+        if (this.notifyPending.size > 0) {
+            this.notifyPending.clear();
+            this.saveNotified();
+        }
         if (this.notifyQueue.length === 0 || !this.cfg.notifyScript) {
             this.notifyQueue = [];
             return;
@@ -841,14 +922,71 @@ export default class Zigbee2MqttNGExtension {
         this.runNotify(events);
     }
 
+    // Something fell into the lock of SignalBot or speech when it began, or the broker was away (field "o" of
+    // meld_nachholen() in meldung.php): notify.php gets everything that lasts, every minute until nothing waits any more. After a start the
+    // devices have to answer first. A run without an answer is repeated here too.
+    nachholen() {
+        const seit = Date.now() - this.started;
+        if (!this.cfg.notifyFile || (seit >= 0 && seit < NOTIFY_START_MS)) {
+            return;
+        }
+        for (const lauf of this.notifyOpen.filter((x) => !this.notifyBusy.has(x) && !nochWarten(x.seit, x.zuletzt, sekunden()))) {
+            this.startNotify(lauf, [`erneut:${lauf.seit}${lauf.abgelegt ? ":abgelegt" : ""}`, ...lauf.events]);
+        }
+        const wartet = (datei, was) => {
+            try {
+                return fs.readFileSync(ort(path.join(path.dirname(this.cfg.notifyFile), datei)), "utf8").includes(was);
+            } catch {
+                return false;
+            }
+        };
+        if (!wartet("meldung_stand.json", '"o":')) {
+            if (wartet("glocke_warte.json", "[")) {
+                this.callNotify(["glocke"], () => {});
+            }
+            return;
+        }
+        const namen = [...(this.devices ?? []), ...(this.groups ?? [])].map((d) => d?.friendly_name);
+        this.runNotify(["haelt", ...Object.entries(this.notified).filter(([key]) => {
+            const name = key.slice(key.indexOf(":") + 1, key.startsWith("alarm:") ? key.lastIndexOf(":") : undefined);
+            return !this.notifyPending.has(key) && namen.includes(name) && (!key.startsWith("update:") || this.ota[name]?.state === "available");
+        }).map(([key, wert]) => /^(battery|update):/.test(key) ? `${key}:${wert}` : key)]);
+    }
+
     runNotify(events) {
         if (!this.cfg.notifyScript || events.length === 0) {
             return;
         }
-        execFile("php", [this.cfg.notifyScript, ...events], {timeout: 60000}, (error) => {
+        if (events[0] === "haelt") {
+            this.callNotify(events, () => {});
+            return;
+        }
+        const lauf = {events, seit: sekunden(), zuletzt: 0, abgelegt: false};
+        this.notifyOpen.push(lauf);
+        this.startNotify(lauf, events);
+    }
+
+    startNotify(lauf, args) {
+        lauf.zuletzt = sekunden();
+        this.notifyBusy.add(lauf);
+        this.saveNotified();
+        this.callNotify(args, (error, stdout) => {
+            this.notifyBusy.delete(lauf);
+            lauf.zuletzt = sekunden();
+            lauf.abgelegt ||= String(stdout).includes("ABLEGEN");
+            if (!error && String(stdout).includes("MELDUNG;")) {
+                this.notifyOpen = this.notifyOpen.filter((x) => x !== lauf);
+            }
+            this.saveNotified();
+        });
+    }
+
+    callNotify(args, fertig) {
+        execFile("php", [this.cfg.notifyScript, ...args], {timeout: 60000}, (error, stdout) => {
             if (error) {
                 this.logger.warning(`Zigbee2MqttNG: notification failed: ${error.message}`);
             }
+            fertig(error, stdout);
         });
     }
 

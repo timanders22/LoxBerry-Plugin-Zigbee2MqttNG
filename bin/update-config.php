@@ -44,11 +44,13 @@ $gruende = zng_sperre_gruende();
 // written anew WITHOUT the network key). Only "Lift the start block" on the
 // Settings tab removes this reason; postroot.sh reported it already.
 if (in_array("rueckkopie", $gruende, true)) {
+    zng_benachrichtigen();     // what the web server did not take; zigbee2mqtt does not run, so its extension cannot
     exit(3);
 }
 // the same reason as last time (also "configuration.yaml(generate)", V1) is
 // reported once, not every 30 s
 if ($kaputt && zng_sperre_dateien($gruende) === $kaputt) {
+    zng_benachrichtigen();
     exit(3);
 }
 
@@ -62,6 +64,7 @@ LOGSTART("Update configuration");
 if (in_array("ohne_yaml", $lage, true) || !function_exists("yaml_emit")) {
     LOGERR("php-yaml is not loaded - configuration.yaml can neither be checked nor written. Nothing was changed.");
     LOGEND("Update configuration failed");
+    zng_benachrichtigen();
     exit(4);
 }
 
@@ -69,7 +72,7 @@ function zng_heilung_melden($name, $kaputtDatei)
 {
     global $konfigOrdner;
     LOGWARN("$name was missing, empty or damaged and was restored from its second copy " . zng_zweitschrift_pfad($konfigOrdner, $name) . "." . ($kaputtDatei !== "" ? " The damaged file is kept as $kaputtDatei." : "") . " Please check the settings.");
-    notify(LBPPLUGINDIR, "zigbee", "Zigbee2MqttNG: $name fehlte oder war leer oder beschädigt und wurde aus der Zweitschrift wiederhergestellt." . ($kaputtDatei !== "" ? " Die beschädigte Datei liegt als $kaputtDatei." : "") . " Bitte die Einstellungen prüfen.", true);
+    zng_benachrichtigen("Zigbee2MqttNG: $name fehlte oder war leer oder beschädigt und wurde aus der Zweitschrift wiederhergestellt." . ($kaputtDatei !== "" ? " Die beschädigte Datei liegt als $kaputtDatei." : "") . " Bitte die Einstellungen prüfen.", true);
 }
 
 $gesperrt = array();
@@ -84,7 +87,7 @@ foreach ($kaputt as $name) {
         // network. Not written, start blocked with its own reason.
         $gesperrt[] = $name . "(generate)";
         LOGCRIT("$name is damaged and its second copy still carries GENERATE. Writing it back would form a new Zigbee network and cut off every device - nothing was written, zigbee2mqtt is not started. " . ($kaputtDatei !== "" ? "The unreadable file is kept as $kaputtDatei; " : "") . "coordinator_backup.json stays in the data folder.");
-        notify(LBPPLUGINDIR, "zigbee", "Zigbee2MqttNG: " . (isset($L["Notify.Generate"]) ? $L["Notify.Generate"] : "configuration.yaml ist beschädigt, und ihre Zweitschrift trägt noch GENERATE. Ein Zurückschreiben würde ein neues Zigbee-Netz anlegen und alle Geräte trennen – zigbee2mqtt wird nicht gestartet. Die Sicherung coordinator_backup.json liegt im Datenordner; was zu tun ist, steht im Reiter Einstellungen."), true);
+        zng_benachrichtigen("Zigbee2MqttNG: " . (isset($L["Notify.Generate"]) ? $L["Notify.Generate"] : "configuration.yaml ist beschädigt, und ihre Zweitschrift trägt noch GENERATE. Ein Zurückschreiben würde ein neues Zigbee-Netz anlegen und alle Geräte trennen – zigbee2mqtt wird nicht gestartet. Die Sicherung coordinator_backup.json liegt im Datenordner; was zu tun ist, steht im Reiter Einstellungen."), true);
         continue;
     }
     if ($aktion === "geheilt") {
@@ -101,7 +104,7 @@ if ($gesperrt) {
         LOGCRIT("The start block $sperre could not be written either - zigbee2mqtt may start with an unreadable configuration.");
     }
     if (!$nurGenerate) {
-        notify(LBPPLUGINDIR, "zigbee", "Zigbee2MqttNG: " . implode(",", zng_sperre_dateien($gesperrt)) . " nicht lesbar - zigbee2mqtt wird nicht gestartet, damit das Zigbee-Netz nicht verloren geht. Was zu tun ist, steht im Reiter Einstellungen.", true);
+        zng_benachrichtigen("Zigbee2MqttNG: " . implode(",", zng_sperre_dateien($gesperrt)) . " nicht lesbar - zigbee2mqtt wird nicht gestartet, damit das Zigbee-Netz nicht verloren geht. Was zu tun ist, steht im Reiter Einstellungen.", true);
     }
     LOGEND("Update configuration stopped - start blocked ($grund)");
     exit(3);
@@ -351,6 +354,7 @@ zng_write_if_changed($bridgeConfigFile, json_encode(array(
     "notifyBattery" => zng_meldungen_anlass_an($meldungen, "batterie"),
     "notifyAlarm" => zng_meldungen_anlass_an($meldungen, "alarm"),
     "notifyUpdate" => zng_meldungen_anlass_an($meldungen, "update"),
+    "notifySilent" => zng_meldungen_stumm($meldungen),
     "batteryThreshold" => (int) $meldungen["batterieSchwelle"],
     "notifyFile" => $notifyStateFile,
     "notifyScript" => $notifyScript,
@@ -359,7 +363,9 @@ zng_write_if_changed($bridgeConfigFile, json_encode(array(
 if ($schreibfehler) {
     LOGERR("Could not be written (disk full or no permission?): " . implode(", ", $schreibfehler) . ". The previous files are kept.");
     LOGEND("Update configuration finished with errors");
+    zng_benachrichtigen();
     exit(5);
 }
 LOGOK("Update successful");
 LOGEND("Update configuration finished");
+zng_benachrichtigen();     // zigbee2mqtt may still fail to start

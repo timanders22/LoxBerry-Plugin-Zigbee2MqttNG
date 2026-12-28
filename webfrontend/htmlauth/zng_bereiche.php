@@ -889,7 +889,7 @@ function portUsersRow($port, $ownPid)
     $others = array();
     $own = array();
     foreach ($users as $u) {
-        $text = $u["pid"] . ($u["unit"] !== "" ? " (" . $u["unit"] . ")" : "") . " " . substr($u["command"], 0, 60);
+        $text = $u["pid"] . ($u["unit"] !== "" ? " (" . $u["unit"] . ")" : "") . " " . zng_kuerzen($u["command"], 60);
         if ($u["unit"] === $serviceName) {
             $own[] = $text;
         } else {

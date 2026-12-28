@@ -13,6 +13,14 @@ require_once __DIR__ . '/schaubild.php';
  */
 const ZNG_LEBENSZEICHEN = "zigbee2mqttng";
 
+/** File a LoxBerry notification; what the web server does not take waits. Without text: only the next try for what waits. */
+function zng_benachrichtigen($text = null, $fehler = false)
+{
+    require_once LBPHTMLAUTHDIR . "/meldung.php";
+    return meld_glocke($text === null ? null : array("PACKAGE" => LBPPLUGINDIR, "NAME" => "zigbee", "MESSAGE" => $text, "SEVERITY" => $fehler ? 3 : 6),
+        is_dir(LBPDATADIR) ? LBPDATADIR : "");
+}
+
 /**
  * Reads a json file, returns $default when it is missing or broken
  */
@@ -1646,6 +1654,27 @@ function zng_meldungen_anlass_an($m, $anlass)
         || (!empty($m["spracheEin"]) && !empty($m["sprache"][$anlass]));
 }
 
+/** Occasions (event names of the extension) that are watched but not heard: only speech is on, and it has no target yet. */
+function zng_meldungen_stumm(array $m)
+{
+    $an = $m;
+    $modul = LBPHTMLAUTHDIR . "/sprachausgabe.php";
+    if (!empty($m["spracheEin"]) && is_file($modul)) {
+        require_once $modul;
+        $k = zng_ansage_k();
+        $tts = zng_tts($m);
+        list($ziel) = ansage_ziele_bereit(ansage_tafel_einreihen(ansage_token_fuer_lauf($tts, $m["ansage_token_herkunft"], $k), zng_ansage_regeln($m), $k, true), $k);
+        $m["spracheEin"] = $tts["mode"] !== "aus" && $ziel !== null;
+    }
+    $stumm = array();
+    foreach (array("offline" => "offline", "battery" => "batterie", "alarm" => "alarm", "update" => "update") as $name => $anlass) {
+        if (zng_meldungen_anlass_an($an, $anlass) && !zng_meldungen_anlass_an($m, $anlass)) {
+            $stumm[] = $name;
+        }
+    }
+    return $stumm;
+}
+
 /** Is the time "H:i" within the quiet time von-bis (over midnight when von > bis)? */
 function zng_ruhezeit($jetzt, $von, $bis)
 {
@@ -1766,6 +1795,7 @@ function zng_angehalten($ts)
  */
 function zng_dienst_schalten($service, $tat)
 {
+    global $notifyStateFile;
     if (!in_array($tat, array("start", "restart", "stop"), true)) {
         return array("tat" => (string) $tat, "ok" => false, "laeuft" => false, "rc" => -1, "ausgabe" => "invalid", "zustand" => "", "pid" => 0, "sperre" => "");
     }
@@ -1795,7 +1825,14 @@ function zng_dienst_schalten($service, $tat)
         }
         usleep(500000);
     }
-    if ($tat === "stop" && $ok) { @touch(zng_angehalten_datei()); }
+    if ($tat === "stop" && $ok) {
+        @touch(zng_angehalten_datei());
+        // stopped on purpose: only the version of an update stays reported
+        if (function_exists("meld_merker_lesen")) {
+            $offen = array_filter((array) json_decode(meld_merker_lesen($notifyStateFile), true), function ($k) { return strpos((string) $k, "update:") === 0; }, ARRAY_FILTER_USE_KEY);
+            meld_merker_schreiben($notifyStateFile, json_encode((object) $offen));
+        }
+    }
     $sperre = zng_startsperre_datei();
     return array(
         "tat" => $tat,

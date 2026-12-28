@@ -28,6 +28,22 @@ function zng_meld_block(array $m)
     return array("ein" => !empty($m["signalEin"]) ? 1 : 0, "haken" => $h, "sperre_min" => defined("MELD_SPERRE_VORGABE") ? MELD_SPERRE_VORGABE : 60);
 }
 
+/** Minutes after which the same alarm may go out again at the latest. */
+const ZNG_ALARM_SPERRE = 5;
+
+/** Fiel eine Stoerung in die Sperre und haelt sie an: die Wege, auf denen sie jetzt noch einmal zu legen ist (meld_nachholen()). */
+function zng_meld_nachholen($s, $stand, $jetzt)
+{
+    if (!function_exists('meld_nachholen')) { return ''; }
+    $d = zng_meld_k()['ordner'];
+    return meld_nachholen($s, $stand, $jetzt, $d, function () use ($d, $s) {
+        $c = zng_meldungen_laden()[0];
+        $max = strpos($s, 'alarm|') === 0 ? ZNG_ALARM_SPERRE : 1440;
+        return array('block' => zng_meld_block($c), 'm' => min($max, zng_meld_block($c)['sperre_min']), 'a' => min($max, zng_ansage_regeln($c)['sperre_min']), 'ordner' => $d,
+            'ansage' => !empty($c['spracheEin']) && !empty($c['sprache'][strtok($s, '|')]) && function_exists('ansage_hoerbar') && ansage_hoerbar(zng_tts($c), zng_ansage_regeln($c), zng_ansage_k()));
+    });
+}
+
 /**
  * 4.2.5 (Gruppe 38, V2, own finding E1): the broker went away during a
  * request. Thrown by ZngMqtt instead of phpMQTT's endless reconnect.
@@ -517,8 +533,8 @@ function zng_meldung_name($name)
 /**
  * 4.2.5 (E2): the events of the extension (offline:<device>,
  * battery:<device>:<level>, alarm:<device>:<art>, update:<device>:<version>)
- * per occasion: array(occasion => list of device texts). A device name may
- * contain ":" - the last part is the level/art/version.
+ * per occasion: array(occasion => array(id of the event => device text)). A
+ * device name may contain ":" - the last part is the level/art/version.
  */
 function zng_meldung_ereignisse(array $events)
 {
@@ -534,17 +550,42 @@ function zng_meldung_ereignisse(array $events)
         }
         $rest = $teile[1];
         $pos = strrpos($rest, ":");
+        $id = substr(md5($rest), 0, 12);
         if ($teile[0] === "offline") {
-            $a["offline"][] = zng_meldung_name($rest);
+            $a["offline"][$id] = zng_meldung_name($rest);
         } elseif ($teile[0] === "battery" && $pos !== false) {
-            $a["batterie"][] = zng_meldung_name(substr($rest, 0, $pos)) . " (" . (int) substr($rest, $pos + 1) . " %)";
+            $a["batterie"][$id] = zng_meldung_name(substr($rest, 0, $pos)) . " (" . (int) substr($rest, $pos + 1) . " %)";
         } elseif ($teile[0] === "alarm" && $pos !== false) {
-            $a["alarm"][] = zng_meldung_name(substr($rest, 0, $pos)) . " (" . $t("Notify.Alarm_" . preg_replace('/[^a-z0-9]/', '', substr($rest, $pos + 1))) . ")";
+            $a["alarm"][$id] = zng_meldung_name(substr($rest, 0, $pos)) . " (" . $t("Notify.Alarm_" . preg_replace('/[^a-z0-9]/', '', substr($rest, $pos + 1))) . ")";
         } elseif ($teile[0] === "update" && $pos !== false) {
-            $a["update"][] = zng_meldung_name(substr($rest, 0, $pos));
+            $a["update"][$id] = zng_meldung_name(substr($rest, 0, $pos));
         }
     }
     return array_filter($a);
+}
+
+/** Is SignalBot or speech on for an occasion? */
+function zng_meldung_will(array $meldungen, $anlass)
+{
+    return zng_meldungen_anlass_an(array("lb" => array()) + $meldungen, $anlass);
+}
+
+/**
+ * What fell into the lock when it began, or found no broker, and still lasts ($haelt, from zng_meldung_ereignisse()): once
+ * the lock is over it goes out. What is over, or no longer wanted, is dropped. Returns cases for zng_meldungen_versenden().
+ */
+function zng_meldungen_nachholen(array $haelt, array $meldungen)
+{
+    if (!function_exists("meld_ort")) { return array(); }
+    $st = zng_read_json(meld_ort(zng_meld_k()["ordner"] . "/meldung_stand.json"), array());
+    $faelle = array();
+    foreach (array_keys(isset($st["o"]) && is_array($st["o"]) ? $st["o"] : array()) as $s) {
+        list($anlass, $ids) = explode("|", $s . "|");
+        $geraete = array_intersect_key(isset($haelt[$anlass]) ? $haelt[$anlass] : array(), array_flip(explode(".", $ids)));
+        $weg = zng_meld_nachholen($s, $geraete && zng_meldung_will($meldungen, $anlass) ? 1 : 0, time());
+        if ($weg !== "") { $faelle[] = array($anlass, $geraete, $s, $weg); }
+    }
+    return $faelle;
 }
 
 /**
@@ -554,10 +595,13 @@ function zng_meldung_ereignisse(array $events)
  *   $jetzt      "H:i" for the quiet time
  *   $k          context of the speech module (null = speech not loaded)
  *   $creds      broker credentials (zng_broker_credentials())
+ *   $faelle     from zng_meldungen_nachholen(): array(occasion, devices, key, ways: m SignalBot, a speech); no LoxBerry notification
+ *   $erneut     another try because the answer did not come: seit (first try), abgelegt (the LoxBerry notification went
+ *               out), vorbei (what is over by now, as $anlaesse)
  * Returns what happened per way (for the log and the probes): array('lb' => bool,
  * 'signal' => occasion => answer, 'sprache' => occasion => result).
  */
-function zng_meldungen_versenden(array $anlaesse, array $meldungen, $mlage, $jetzt, $k, array $creds)
+function zng_meldungen_versenden(array $anlaesse, array $meldungen, $mlage, $jetzt, $k, array $creds, array $faelle = array(), array $erneut = array())
 {
     global $L, $bremseFile, $signalStatusFile;
     $t = function ($x) use ($L) {
@@ -571,29 +615,44 @@ function zng_meldungen_versenden(array $anlaesse, array $meldungen, $mlage, $jet
     }
     $texte = array("offline" => "Notify.Offline", "batterie" => "Notify.Battery", "alarm" => "Notify.AlarmText", "update" => "Notify.Update");
     $anlassName = array("offline" => "Notify.AnlassOffline", "batterie" => "Notify.AnlassBatterie", "alarm" => "Notify.AnlassAlarm", "update" => "Notify.AnlassUpdate");
+    $schluessel = array();
+    foreach ($anlaesse as $anlass => $geraete) {
+        $schluessel[$anlass] = $anlass . "|" . implode(".", array_keys($geraete));
+        if (isset($erneut["vorbei"][$anlass])) { $anlaesse[$anlass] = array_diff_key($geraete, $erneut["vorbei"][$anlass]); }
+    }
+    $anlaesse = array_filter($anlaesse);
     // 1. LoxBerry notification - one for the run, as up to 4.2.4
     $zeilen = array();
-    foreach ($anlaesse as $anlass => $geraete) {
+    foreach (empty($erneut["abgelegt"]) ? $anlaesse : array() as $anlass => $geraete) {
         if (!empty($meldungen["lb"][$anlass])) {
             $zeilen[] = sprintf($t($texte[$anlass]), implode(", ", $geraete));
         }
     }
     if ($zeilen) {
-        notify(LBPPLUGINDIR, "zigbee", "Zigbee2MqttNG: " . implode(" ", $zeilen), isset($anlaesse["offline"]) || isset($anlaesse["alarm"]));
+        echo "ABLEGEN\n";     // blieb die Antwort danach aus, gilt sie als abgelegt
+        zng_benachrichtigen("Zigbee2MqttNG: " . implode(" ", $zeilen), isset($anlaesse["offline"]) || isset($anlaesse["alarm"]));
         LOGINF("LoxBerry notification: " . implode(", ", array_keys($anlaesse)));
         $erg["lb"] = true;
     }
     // 2. SignalBot and 3. speech - one message per occasion
     $meld_l = array();     // 4.2.21: fuer das gemeinsame Modul
     foreach ($anlaesse as $anlass => $geraete) {
+        $s = $schluessel[$anlass];
+        if ($erneut && meld_seither($s, $erneut["seit"], zng_meld_k()["ordner"]) !== "") { continue; }
+        // a low battery or an update is nothing new within the hour: there the first message still holds
+        if ($anlass === "offline" || $anlass === "alarm") { zng_meld_nachholen($s, zng_meldung_will($meldungen, $anlass) ? 2 : 0, time()); }
+        $faelle[] = array($anlass, $geraete, $s, "ma");
+    }
+    foreach ($faelle as list($anlass, $geraete, $s, $weg)) {
         $text = sprintf($t("Notify.SignalText"), $t($anlassName[$anlass]), implode(", ", $geraete));
         $dringend = $anlass === "alarm";
-        if (!empty($meldungen["signalEin"]) && !empty($meldungen["signal"][$anlass])) {
+        $eintrag = array("schluessel" => $s, "anlass" => $anlass, "text" => $text, "dringend" => $dringend);
+        if ($dringend) { $eintrag["sperre_max"] = ZNG_ALARM_SPERRE; }
+        if ($weg !== "a" && !empty($meldungen["signalEin"]) && !empty($meldungen["signal"][$anlass])) {
             /* 4.2.21: ueber das gemeinsame Modul, gesammelt und unten in EINER Nachricht (Thema haus/meldung/zigbee2mqttng). */
-            $meld_l[] = array("schluessel" => $anlass . "|" . substr(md5(implode(",", $geraete)), 0, 12), "anlass" => $anlass,
-                              "text" => $text, "dringend" => $dringend);
+            $meld_l[] = $eintrag;
         }
-        if (!empty($meldungen["spracheEin"]) && !empty($meldungen["sprache"][$anlass])) {
+        if ($weg !== "m" && !empty($meldungen["spracheEin"]) && !empty($meldungen["sprache"][$anlass])) {
             if (!$dringend && zng_ruhezeit($jetzt, $meldungen["ruheVon"], $meldungen["ruheBis"])) {
                 LOGINF("Speech ($anlass): quiet time " . $meldungen["ruheVon"] . "-" . $meldungen["ruheBis"] . " - not spoken");
                 $erg["sprache"][$anlass] = "ruhezeit";
@@ -606,8 +665,7 @@ function zng_meldungen_versenden(array $anlaesse, array $meldungen, $mlage, $jet
             } else {
                 /* 4.2.7: Schalter "Ansagen aus", Sperre 30 min, Ziele und Token aus dem Stamm; die Ruhezeit steht darueber und bleibt die eigene. */
                 $meldungen = zng_ansage_token_pflegen($meldungen, $k);
-                $a = ansage_regel_sprechen(array(array("schluessel" => $anlass, "text" => $text, "dringend" => $dringend)), zng_tts($meldungen),
-                                           zng_ansage_regeln($meldungen), $k);
+                $a = ansage_regel_sprechen(array($eintrag), zng_tts($meldungen), zng_ansage_regeln($meldungen), $k);
                 LOGINF("Speech ($anlass): " . ansage_regel_kurz($a) . ($a["regel"] !== "" ? " " . $a["regel"] : ""));
                 $erg["sprache"][$anlass] = $a["r"] !== null ? "stand=" . (int) $a["r"]["stand"] : (string) $a["regel"];
             }

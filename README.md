@@ -8,6 +8,20 @@ Zigbee2MqttNG ist ein Fork des Plugins [Zigbee2Mqtt](https://github.com/romanlum
 Es ist ein **eigenständiges Plugin** (Name/Ordner `zigbee2mqttng`, Dienst `zigbee2mqttng`, Installation in `/opt/zigbee2mqttng`)
 und kollidiert deshalb nicht mit dem Original. Bis Version 4.0.0 hieß das Plugin **Zigbee2Lox**.
 
+## Neu in 4.2.25
+
+- **Meldung „Nicht mehr erreichbar“ berichtigt:** Beim Start hält zigbee2mqtt alle Geräte kurz für nicht erreichbar, bis sie geantwortet haben. Das Plugin meldete sie eine Minute später trotzdem als ausgefallen, auch nach jeder Aktualisierung. Jetzt wird nur gemeldet, was beim Versand noch fehlt; nach dem Start von zigbee2mqtt wartet das Plugin dafür fünf Minuten. Kommt nach einem Stromausfall ein Teil der Geräte zurück, nennt die Meldung nur die übrigen.
+- **Stromausfall, bevor eine Meldung hinausging:** Ein nicht erreichbares Gerät, eine schwache Batterie oder ein Firmware-Update galt schon als gemeldet, während die Meldung noch gesammelt wurde. Fiel in dieser Zeit der Strom aus, kam sie nie. Jetzt holt das Plugin sie nach dem nächsten Start nach.
+- **Alarme (Rauch, Wasser, Gas, CO):** Jeder neue Alarm kommt über SignalBot und die Ansage durch, sobald der letzte gleiche Alarm fünf Minuten zurückliegt. Bisher blieb ein zweiter Rauchalarm desselben Melders bis zu 60 Minuten bei SignalBot und 30 Minuten in der Ansage aus.
+- **Ansagen je Gerät:** Fällt kurz nach einem Gerät ein anderes aus oder meldet ein anderes Gerät Alarm, wird auch das angesagt. Bisher schwieg die Ansage nach dem ersten Gerät 30 Minuten lang für alle. Zwei Geräte ohne Namen gelten nicht mehr als dasselbe Gerät.
+- **Gerät fällt kurz nach seiner Rückkehr wieder aus:** Bleibt es weg, kommt die zweite Meldung über SignalBot 60 Minuten und die Ansage 30 Minuten nach der ersten; bisher blieb sie aus, nur die LoxBerry-Benachrichtigung kam. Ein Alarm, der innerhalb der fünf Minuten erneut beginnt und anhält, wird ebenso nachgemeldet.
+- **Meldungen aus- und wieder eingeschaltet:** Was vor dem Ausschalten gemeldet war, gilt danach nicht mehr als gemeldet. Bisher blieb nach dem Wiedereinschalten auch ein neuer Wasseralarm still, wenn der vorige noch als gemeldet galt. Dasselbe gilt, wenn zigbee2mqtt im Reiter *Einstellungen* angehalten und später wieder gestartet wird.
+- **Meldung während einer Störung eingeschaltet:** Wird eine Meldung eingeschaltet, während die Störung schon besteht, kommt sie nach der üblichen Wartezeit einmal; bisher blieb sie aus. Betroffen war, wer nur die Ansage eingeschaltet, aber noch kein Sprechziel eingerichtet hatte, ab Werk also jeder Alarm.
+- **SignalBot ohne Broker:** Ist der MQTT-Broker gerade nicht erreichbar, holt das Plugin die Meldung nach, sobald er wieder da ist und die Störung noch besteht. Bisher ging sie verloren.
+- **Neustart bei voller oder gesperrter Speicherkarte:** Startet zigbee2mqtt dann neu, meldet das Plugin eine schon gemeldete Störung nicht noch einmal.
+- **LoxBerry gerade überlastet:** Nimmt der LoxBerry eine Ansage, eine Nachricht an SignalBot oder eine Benachrichtigung nicht an, etwa kurz nach einem Stromausfall, versucht es das Plugin in wachsendem Abstand erneut, auch nach einem Neustart. Bisher ging die Meldung dann verloren.
+- **Healthcheck bei voller oder gesperrter Speicherkarte:** Lassen sich Daten- oder Konfigurationsordner des Plugins nicht beschreiben, nennt der Healthcheck das jetzt als Warnung.
+
 ## Neu in 4.2.24
 
 - **zigbee2mqtt 2.14.4 statt 2.12.0:** Zigbee-Sticks der Bauart Ember (EZSP) mit neuerer Firmware sprechen das EZSP-Protokoll 19. Die bisherige Fassung kannte es nicht und startete mit einem solchen Stick nicht. Die Aktualisierung baut zigbee2mqtt deshalb neu und dauert einige Minuten. Angelernte Geräte, Netzwerkschlüssel und Einstellungen bleiben; misslingt der Bau, läuft die bisherige Fassung weiter.
@@ -126,7 +140,7 @@ und kollidiert deshalb nicht mit dem Original. Bis Version 4.0.0 hieß das Plugi
 
 * **Was angesagt wird:** Gerät offline, Batterie schwach und Alarm (dringend, also auch nachts), je Weg eigene Haken. Ihre Ruhezeit bleibt, wie sie ist. Ein gespeicherter Stand bleibt; ab Werk (nie gespeichert) sind die Ansagen an.
 * **Wohin:** ab Werk zugleich Loxone Music Server (braucht seine Adresse), Google-Lautsprecher über Chromecast4lox (braucht dort ein Standardgerät oder hier den Namen) und Amazon Echo über Alexa-NG. Ein Ziel, das nicht bereitsteht, wird ohne Fehler übergangen; der Reiter *Test* sagt, was ihm fehlt. Das Sprechtoken der beiden Plugins müssen Sie nicht abschreiben: Es wird übernommen, in der Konfiguration gespeichert und nachgezogen; ein von Hand eingetragenes bleibt.
-* **Wann nicht:** Nachtruhe 22 bis 7 Uhr (einstellbar, wird nicht nachgeholt; Dringendes spricht trotzdem), dieselbe Ansage höchstens einmal in 30 Minuten (einstellbar) und solange Loxone das retained MQTT-Thema `haus/ansage/ruhe` auf 1 setzt (das gilt auch für Dringendes). Die Testansage im Reiter *Test* spricht immer.
+* **Wann nicht:** Nachtruhe 22 bis 7 Uhr (einstellbar, wird nicht nachgeholt; Dringendes spricht trotzdem), dieselbe Ansage höchstens einmal in 30 Minuten (einstellbar; ein Alarm höchstens alle fünf Minuten) und solange Loxone das retained MQTT-Thema `haus/ansage/ruhe` auf 1 setzt (das gilt auch für Dringendes). Die Testansage im Reiter *Test* spricht immer.
 * **Der Minutenlauf wartet nicht auf Lautsprecher:** Gesprochen wird in einem eigenen Vorgang.
 
 
